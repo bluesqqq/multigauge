@@ -41,6 +41,11 @@ library.json            PlatformIO library metadata
 - A C and C++ toolchain with C++20 support.
 - Network access when configuring for the first time to fetch dependencies.
 
+Core and its CMake consumers compile with compiler RTTI disabled (`-fno-rtti`
+or MSVC `/GR-`). Virtual interfaces, explicit serialized type identifiers, and
+C++ exceptions remain supported. Rebuild consumers when updating the core;
+do not mix RTTI modes across its public polymorphic interfaces.
+
 ## Build
 
 From the repository root:

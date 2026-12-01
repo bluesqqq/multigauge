@@ -86,12 +86,14 @@ control::Result Manager::handleControl(ContextId id, control::Action action) {
 }
 
 bool Manager::cycleGaugeFace(ContextId id, int offset) {
-    const auto* screen = dynamic_cast<const GaugeScreen*>(contexts_.getScreen(id));
-    if (!screen || screen->packageId().empty() || screen->faceId().empty()) return false;
+    const auto* screen = contexts_.getScreen(id);
+    if (!screen) return false;
+    const auto selection = screen->gaugeSelection();
+    if (selection.packageId.empty() || selection.faceId.empty()) return false;
 
     FaceSummary next;
-    return packages_.offsetFace(screen->packageId(), screen->faceId(), offset, next) &&
-           showGauge(id, screen->packageId(), next.id);
+    return packages_.offsetFace(selection.packageId, selection.faceId, offset, next) &&
+           showGauge(id, selection.packageId, next.id);
 }
 
 } // namespace mg::navigation

@@ -9,7 +9,7 @@ This repository is the portable multigauge core library.
 - `include/multigauge/` is public; `src/` is implementation-only. Preserve source compatibility unless a break is intentional, and document non-obvious public contracts in the headers themselves.
 - The core uses value types plus `std::unique_ptr` for exclusive ownership of screens, gauge elements, faces, and colors, and `std::shared_ptr` for shared editor-history state. Treat raw pointers/references as borrowed unless the API explicitly says otherwise. Preserve documented lifetime rules such as `Value`'s borrowed `std::string_view` identity/name and `UnitType` reference.
 - Dynamic allocation is supported and common; there is no repository rule banning it. Still avoid unnecessary allocation/copying in per-frame `update`/`draw`, image decode, and other hot paths.
-- Core CMake does not override exception or RTTI modes. Do not change those modes or make shared code depend on target-specific exception/RTTI behavior without verifying the targets this repo actually builds.
+- Core and its CMake consumers compile without compiler RTTI (`-fno-rtti` or MSVC `/GR-`). Do not use `dynamic_cast` or `typeid`. Use virtual capabilities or the existing explicit serialization identifiers; virtual methods and exceptions remain supported. Core CMake does not override exception mode.
 - `MULTIGAUGE_BUILD_EDITOR=OFF` excludes editor implementation and editor screens, and also disables editor-facing property metadata. Keep a no-editor build free of editor dependencies; port builds that do not expose editing should use the equivalent `MG_BUILD_EDITOR=0` define.
 
 ## Serialization and registries

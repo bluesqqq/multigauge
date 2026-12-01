@@ -378,14 +378,14 @@ bool Manager::listFaces(const std::string& packageId, std::vector<FaceSummary>& 
 }
 
 bool Manager::offsetFace(
-    const std::string& packageId,
-    const std::string& faceId,
+    std::string_view packageId,
+    std::string_view faceId,
     int offset,
     FaceSummary& out
 ) const {
     if (!utils::isSafeId(packageId) || !utils::isSafeId(faceId) || !cacheReady) return false;
 
-    const auto package = std::lower_bound(cache.begin(), cache.end(), packageId, [](const PackageRecord& record, const std::string& id) {
+    const auto package = std::lower_bound(cache.begin(), cache.end(), packageId, [](const PackageRecord& record, std::string_view id) {
         return record.summary.id < id;
     });
     if (package == cache.end() || package->summary.id != packageId || package->faces.empty()) return false;

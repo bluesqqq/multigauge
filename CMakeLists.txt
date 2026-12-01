@@ -186,6 +186,14 @@ target_compile_definitions(
     MG_CONTROL_MAX_PORTS=${MULTIGAUGE_CONTROL_MAX_PORTS}
 )
 
+# Public polymorphic interfaces must use the same RTTI mode in consumers.
+# Exceptions remain enabled independently.
+if(MSVC)
+  target_compile_options(multigauge PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/GR->")
+else()
+  target_compile_options(multigauge PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>")
+endif()
+
 #----------[ TESTS ]----------#
 
 if(MULTIGAUGE_BUILD_TESTS)

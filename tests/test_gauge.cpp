@@ -108,7 +108,6 @@ TEST_CASE("gauge reorders roots and preserves unknown element type IDs") {
         REQUIRE(mg::decodeAny(unknown.root(), decoded));
     }
     REQUIRE(decoded != nullptr);
-    CHECK(dynamic_cast<mg::gauge::CustomElement*>(decoded.get()) != nullptr);
     CHECK(std::string_view(decoded->typeId()) == "plugin-element");
 
     auto encoded = mg::json::object();
@@ -480,7 +479,6 @@ TEST_CASE("gauge registry exposes radial element metadata") {
     const auto& registry = mg::gauge::Element::registry();
     const auto custom = registry.create("unknown-element");
     REQUIRE(custom != nullptr);
-    CHECK(dynamic_cast<mg::gauge::CustomElement*>(custom.get()) != nullptr);
     CHECK(std::string_view(custom->typeId()) == "unknown-element");
 
     constexpr std::array ids{
@@ -517,7 +515,8 @@ TEST_CASE("gauge face round-trips radial parts") {
     REQUIRE(scalePart.valid());
     mg::gauge::RadialPart::OwnedPart decodedPart;
     REQUIRE(mg::decodeAny(scalePart.root(), decodedPart));
-    CHECK(dynamic_cast<mg::gauge::ScalePart*>(decodedPart.get()) != nullptr);
+    REQUIRE(decodedPart != nullptr);
+    CHECK(std::string_view(decodedPart->typeId()) == "scale");
 
     mg::gauge::GaugeFace source;
     const auto radial = source.createElement("radial");
