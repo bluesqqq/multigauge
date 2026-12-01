@@ -139,17 +139,26 @@ bool removeTree(io::FileSystem& fs, const std::string& path) {
         return true;
     }
 
-    std::vector<std::string> children;
-    if (fs.listDirectories(path, children)) {
-        for (const auto& child : children) {
-            const std::string childPath = paths::joinPath(path, child);
-            if (!removeTree(fs, childPath)) {
-                return false;
-            }
+    std::vector<std::string> directories;
+    std::vector<std::string> files;
+    if (!fs.listDirectories(path, directories) || !fs.listFiles(path, files)) {
+        LOG_ERROR(TAG, "removeTree: cannot list %s", path.c_str());
+        return false;
+    }
+    for (const auto& file : files) {
+        const auto filePath = paths::joinPath(path, file);
+        if (!fs.remove(filePath)) {
+            LOG_ERROR(TAG, "removeTree: cannot remove file %s", filePath.c_str());
+            return false;
         }
     }
+    for (const auto& directory : directories) {
+        if (!removeTree(fs, paths::joinPath(path, directory))) return false;
+    }
 
-    return fs.remove(path);
+    if (fs.remove(path)) return true;
+    LOG_ERROR(TAG, "removeTree: cannot remove directory %s", path.c_str());
+    return false;
 }
 
 Result readJsonFile(io::FileSystem& fs, const std::string& path) {
