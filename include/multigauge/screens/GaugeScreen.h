@@ -26,6 +26,10 @@ public:
     [[nodiscard]] const std::string& packageId() const noexcept;
     [[nodiscard]] const std::string& faceId() const noexcept;
 
+    GaugeSelection gaugeSelection() const noexcept override {
+        return {packageId_, faceId_};
+    }
+
     //----------[ LIFECYCLE ]----------//
 
     void onShow(context::Context& ctx) override;

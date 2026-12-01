@@ -61,9 +61,10 @@ public:
     /// @param offset Signed number of positions to move; the result wraps at either end.
     /// @param out Receives the selected face when this function returns true.
     /// @return False when the package cache or current face is unavailable.
+    /// @note Identifier views are borrowed for this call only and are not retained.
     bool offsetFace(
-        const std::string& packageId,
-        const std::string& faceId,
+        std::string_view packageId,
+        std::string_view faceId,
         int offset,
         FaceSummary& out
     ) const;
