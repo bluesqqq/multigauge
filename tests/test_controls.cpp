@@ -59,12 +59,13 @@ class ControlScreen final : public mg::Screen {
 public:
     mg::control::Result onControl(mg::control::Action action) override {
         received = action;
-        return mg::control::Result::handled();
+        return result;
     }
     void update(mg::context::Context&, std::chrono::microseconds) override {}
     void draw(mg::context::Context&, mg::graphics::Graphics&) override {}
 
     mg::control::Action received = mg::control::Action::Next;
+    mg::control::Result result = mg::control::Result::handled();
 };
 
 struct ControlFixture {
@@ -141,16 +142,45 @@ TEST_CASE("next and previous cycle the target gauge package faces") {
     REQUIRE(fixture.controls.bind(2, mg::control::Action::Next));
     CHECK(fixture.controls.trigger(contextId, 2).type ==
           mg::control::Result::Type::NextFace);
-    auto* screen = dynamic_cast<mg::GaugeScreen*>(fixture.contexts.getScreen(contextId));
+    auto* screen = fixture.contexts.getScreen(contextId);
     REQUIRE(screen);
-    CHECK(screen->faceId() == "speedometer");
+    CHECK(screen->gaugeSelection().packageId == "daily-driver");
+    CHECK(screen->gaugeSelection().faceId == "speedometer");
 
     REQUIRE(fixture.controls.bind(2, mg::control::Action::Previous));
     CHECK(fixture.controls.trigger(contextId, 2).type ==
           mg::control::Result::Type::PreviousFace);
-    screen = dynamic_cast<mg::GaugeScreen*>(fixture.contexts.getScreen(contextId));
+    screen = fixture.contexts.getScreen(contextId);
     REQUIRE(screen);
-    CHECK(screen->faceId() == "tachometer");
+    CHECK(screen->gaugeSelection().faceId == "tachometer");
+}
+
+TEST_CASE("face cycling ignores non-gauge screens and gauges without installed identities") {
+    ControlFixture fixture;
+    NullGraphicsContext graphics;
+    const auto contextId = fixture.contexts.add(graphics);
+    REQUIRE(contextId.valid());
+    CHECK(fixture.navigation.handleControl(contextId, mg::control::Action::Next).type ==
+          mg::control::Result::Type::Ignored);
+
+    auto screen = std::make_unique<ControlScreen>();
+    auto* view = screen.get();
+    CHECK(view->gaugeSelection().packageId.empty());
+    CHECK(view->gaugeSelection().faceId.empty());
+    REQUIRE(fixture.contexts.setScreen(contextId, std::move(screen)));
+    for (const auto result : {mg::control::Result::nextFace(), mg::control::Result::previousFace()}) {
+        view->result = result;
+        CHECK(fixture.navigation.handleControl(contextId, mg::control::Action::Next).type ==
+              mg::control::Result::Type::Ignored);
+        CHECK(fixture.contexts.getScreen(contextId) == view);
+    }
+
+    REQUIRE(fixture.navigation.showGauge(contextId, "{}"));
+    CHECK(fixture.contexts.getScreen(contextId)->gaugeSelection().packageId.empty());
+    CHECK(fixture.navigation.handleControl(contextId, mg::control::Action::Next).type ==
+          mg::control::Result::Type::Ignored);
+    CHECK(fixture.navigation.handleControl(contextId, mg::control::Action::Previous).type ==
+          mg::control::Result::Type::Ignored);
 }
 
 TEST_CASE("select on a gauge screen returns an open-menu result") {
