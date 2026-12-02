@@ -42,7 +42,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug
 
       - name: Build
-        run: cmake --build build --target multigauge_core_tests -j "$(nproc)"
+        run: cmake --build build -j "$(nproc)"
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
