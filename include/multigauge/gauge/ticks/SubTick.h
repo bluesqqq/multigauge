@@ -4,6 +4,7 @@
 #include <multigauge/properties/meta/Inspector.h>
 #include <optional>
 #include <vector>
+#include <cstdint>
 
 namespace mg::gauge {
 using ::mg::graphics::PaintTimeline;
@@ -18,15 +19,21 @@ struct SubTick : public ::mg::PropertyObject {
     std::optional<PaintTimeline> paint;
     std::optional<TickValueStyle> valueStyle;
     /// @brief Returns the interval between child ticks.
-    float getInterval(float lower, float upper) const { return (upper - lower) / (divisions + 1); }
+    float getInterval(float lower, float upper) const { return (upper - lower) / static_cast<float>(std::int64_t(divisions) + 1); }
+
+    /// Visits child positions in order without allocating storage.
+    template <typename Visitor>
+    void forEachPosition(float lower, float upper, Visitor&& visit) const {
+        if (divisions <= 0) return;
+        const float interval = getInterval(lower, upper);
+        for (std::int64_t i = 0; i <= divisions; ++i)
+            visit(lower + (i * interval));
+    }
 
     /// @brief Returns child tick positions for an interval.
     std::vector<float> getPositions(float lower, float upper) const {
         std::vector<float> positions;
-        if (divisions <= 0) return positions;
-        const float interval = getInterval(lower, upper);
-        for (int i = 0; i <= divisions; ++i)
-            positions.push_back(lower + (i * interval));
+        forEachPosition(lower, upper, [&](float position) { positions.push_back(position); });
         return positions;
     }
 

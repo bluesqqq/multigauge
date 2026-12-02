@@ -44,33 +44,6 @@ class TickList : public ::mg::PropertyObject {
     const PaintTimeline& getColor(uint8_t index) const;
     const std::optional<TickValueStyle>& getValueStyle(uint8_t index) const;
 
-    std::vector<std::vector<float>> getTickPositions(float startValue, float endValue) const {
-        auto all = std::vector<std::vector<float>>(subs.size() + 1);
-        auto positions = root.getPositions(startValue, endValue, offset);
-        const float interval = root.getInterval(startValue, endValue);
-        for (float position : positions) {
-            if (inRange(position, 0.f, 1.f)) all[0].push_back(position);
-            getSeqTickPositions(position, position + interval, 0, all);
-        }
-        return all;
-    }
-
-    void getSeqTickPositions(
-        float start,
-        float end,
-        uint8_t index,
-        std::vector<std::vector<float>>& out
-    ) const {
-        if (index >= subs.size()) return;
-        const SubTick& tick = subs[index];
-        auto positions = tick.getPositions(start, end);
-        const float interval = tick.getInterval(start, end);
-        for (float position : positions) {
-            if (inRange(position, 0.f, 1.f)) out[index + 1].push_back(position);
-            getSeqTickPositions(position, position + interval, index + 1, out);
-        }
-    }
-
     void drawLineTick(
         Graphics& g,
         Line<float> line,
@@ -108,6 +81,7 @@ class TickList : public ::mg::PropertyObject {
         return std::max(leftHighlightFactor, rightHighlightFactor);
     }
 
+
 public:
     /// @brief Draws ticks around a circular value range.
     void drawCircular(
@@ -119,19 +93,32 @@ public:
         float startValue,
         float endValue
     ) const {
-        auto positions = getTickPositions(startValue, endValue);
         const float start = startAngle * (PI / 180.f), end = endAngle * (PI / 180.f);
-        for (int i = static_cast<int>(positions.size()) - 1; i >= 0; --i)
-            for (float tickPosition : positions[i])
-                drawCircularTick(
-                    graphics,
-                    static_cast<uint8_t>(i),
-                    center,
-                    radius,
-                    tickPosition,
-                    lerp(start, end, tickPosition),
-                    lerp(startValue, endValue, tickPosition)
-                );
+        const auto drawPosition = [&](std::size_t level, float position) {
+            if (!inRange(position, 0.f, 1.f)) return;
+            drawCircularTick(graphics, static_cast<uint8_t>(level), center, radius,
+                             position, lerp(start, end, position),
+                             lerp(startValue, endValue, position));
+        };
+        const auto visitLevel = [&](auto&& self, float lower, float upper,
+                                    std::size_t index, std::size_t target) -> void {
+            if (index >= subs.size()) return;
+            const auto& tick = subs[index];
+            const float interval = tick.getInterval(lower, upper);
+            tick.forEachPosition(lower, upper, [&](float position) {
+                if (index + 1 == target) drawPosition(target, position);
+                else self(self, position, position + interval, index + 1, target);
+            });
+        };
+        // Preserve the original deepest-level-first order. Visiting one level
+        // at a time trades a little repeated arithmetic for no position buffers.
+        const float interval = root.getInterval(startValue, endValue);
+        for (std::size_t level = subs.size() + 1; level-- > 0;) {
+            root.forEachPosition(startValue, endValue, offset, [&](float position) {
+                if (level == 0) drawPosition(0, position);
+                else visitLevel(visitLevel, position, position + interval, 0, level);
+            });
+        }
     }
 
     /// @brief Updates the value used for tick highlighting.
