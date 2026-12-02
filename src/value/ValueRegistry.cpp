@@ -52,6 +52,7 @@ std::array<Measurement, ValueRegistry::BuiltInCount> builtInMeasurements = [] {
 }();
 std::array<UserValue, ValueRegistry::MaxUserValues> userValues{};
 std::size_t userValueCount = 0;
+std::uint64_t definitionsRevision = 0;
 
 bool isBuiltIn(ValueHandle handle) noexcept {
     return handle.isBuiltIn() && handle.builtInId() < ValueRegistry::BuiltInCount;
@@ -224,6 +225,7 @@ ValueHandle ValueRegistry::add(std::string_view valueId, std::string_view valueN
             user.measurement = unavailable;
             user.occupied = true;
             ++userValueCount;
+            ++definitionsRevision;
             return ValueHandle::user(static_cast<std::uint8_t>(i), user.generation);
         }
     }
@@ -239,6 +241,7 @@ bool ValueRegistry::remove(ValueHandle handle) noexcept {
 
     clearUser(*user);
     --userValueCount;
+    ++definitionsRevision;
     return true;
 }
 
@@ -247,6 +250,7 @@ bool ValueRegistry::remove(std::string_view valueId) noexcept {
 }
 
 void ValueRegistry::clearUsers() noexcept {
+    if (userValueCount) ++definitionsRevision;
     for (UserValue& user : userValues) {
         if (user.occupied) {
             clearUser(user);
@@ -255,6 +259,8 @@ void ValueRegistry::clearUsers() noexcept {
 
     userValueCount = 0;
 }
+
+std::uint64_t ValueRegistry::definitionRevision() noexcept { return definitionsRevision; }
 
 std::size_t ValueRegistry::userCount() noexcept {
     return userValueCount;
