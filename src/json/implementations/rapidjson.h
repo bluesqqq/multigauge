@@ -3,6 +3,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <cstdlib>
+#include <new>
 
 #include <rapidjson/document.h>
 
@@ -10,11 +12,28 @@
 
 namespace mg::json::implementations::rapidjson {
 
-struct RapidAllocator : ::rapidjson::MemoryPoolAllocator<> {
-    RapidAllocator() : ::rapidjson::MemoryPoolAllocator<>(4 * 1024) {}
+// RapidJSON requires non-null allocation results. Borrow the base allocator
+// so a failed pool constructor cannot leak an internally owned allocator.
+struct CheckedAllocator {
+    static constexpr bool kNeedFree = true;
+    void* Malloc(std::size_t size) {
+        if (!size) return nullptr;
+        if (auto* p = std::malloc(size)) return p;
+        throw std::bad_alloc{};
+    }
+    void* Realloc(void* p, std::size_t, std::size_t size) {
+        if (!size) { std::free(p); return nullptr; }
+        if (auto* next = std::realloc(p, size)) return next;
+        throw std::bad_alloc{};
+    }
+    static void Free(void* p) noexcept { std::free(p); }
+};
+struct RapidAllocator : ::rapidjson::MemoryPoolAllocator<CheckedAllocator> {
+    static CheckedAllocator& baseAllocator() { static CheckedAllocator base; return base; }
+    RapidAllocator() : ::rapidjson::MemoryPoolAllocator<CheckedAllocator>(4 * 1024, &baseAllocator()) {}
 };
 
-using RapidDocument = ::rapidjson::GenericDocument<::rapidjson::UTF8<>, RapidAllocator, ::rapidjson::CrtAllocator>;
+using RapidDocument = ::rapidjson::GenericDocument<::rapidjson::UTF8<>, RapidAllocator, CheckedAllocator>;
 using RapidValue = RapidDocument::ValueType;
 
 struct DomWriter {
@@ -27,8 +46,9 @@ struct DomWriter {
     RapidDocument& document;
     std::vector<Frame> frames;
     bool hasRoot = false;
+    bool failed = false;
 
-    bool append(RapidValue value, RapidValue** inserted = nullptr) noexcept;
+    bool append(RapidValue value, RapidValue** inserted = nullptr);
 };
 
 struct Storage {
