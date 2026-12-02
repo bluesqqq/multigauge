@@ -43,6 +43,8 @@ private:
 };
 
 Document parse(std::string_view text);
+/// Checks container nesting before entering the recursive JSON parser.
+Document parse(std::string_view text, std::size_t maxDepth);
 Document object();
 Document array();
 

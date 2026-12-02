@@ -168,8 +168,8 @@ std::uint32_t nextNodeGeneration() noexcept {
 
 } // namespace
 
-GaugeFace::GaugeFace() : nodes_(nextNodeGeneration()) {
-    constexpr std::size_t maxElements = MG_GAUGE_MAX_LAYOUT_ELEMENTS;
+GaugeFace::GaugeFace(ResourcePolicy policy) : policy_(policy), nodes_(nextNodeGeneration()) {
+    const std::size_t maxElements = policy_.maxElements;
     const std::size_t requestedElements = maxElements;
     const std::size_t cappedElements =
         std::min<std::size_t>(
@@ -301,6 +301,17 @@ NodeHandle GaugeFace::parentOf(NodeHandle nodeHandle) const noexcept {
 
 bool GaugeFace::load(json::Reader value) {
     if (!value.isObject()) return false;
+    std::size_t count = 0;
+    const auto check = [&](auto&& self, json::Reader children, std::size_t depth) -> bool {
+        if (!children.valid()) return true;
+        if (!children.isArray() || depth > policy_.maxTreeDepth) return false;
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            if (++count > policy_.maxElements || !children.element(i).isObject() ||
+                !self(self, children.element(i).member("children"), depth + 1)) return false;
+        }
+        return true;
+    };
+    if (!check(check, value.member("children"), 1)) return false;
 
     while (firstRoot_.valid()) {
         if (!deleteElement(firstRoot_)) return false;

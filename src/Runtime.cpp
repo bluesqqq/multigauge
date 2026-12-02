@@ -13,6 +13,7 @@ Runtime::Runtime(
     RuntimeConfig config,
     io::Logger* logger
 ) : dataRoot_(config.dataRoot.empty() ? "/multigauge" : std::move(config.dataRoot)),
+    resources_(config.resources),
     sensors_(fs, dataRoot_),
     settings_(fs, dataRoot_),
     fs_(fs),
@@ -34,7 +35,7 @@ bool Runtime::init() {
         return false;
     }
 
-    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_);
+    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, resources_);
     packages_->rebuildLibrary();
 
     if (!settings_.load(userPalette_)) return false;

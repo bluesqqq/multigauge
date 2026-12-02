@@ -9,6 +9,7 @@
 #include <multigauge/utils/Text.h>
 
 #include <algorithm>
+#include <multigauge/gauge/GaugeFace.h>
 #include <cctype>
 #include <string_view>
 #include <utility>
@@ -172,7 +173,7 @@ struct Installation {
     }
 };
 
-Result readJsonFile(io::FileSystem& fs, const std::string& path) {
+Result readJsonFile(io::FileSystem& fs, const std::string& path, const ResourcePolicy& policy) {
     if (!fs.exists(path)) {
         LOG_WARN(TAG, "readJsonFile: missing %s", path.c_str());
         return Error("File not found");
@@ -181,7 +182,7 @@ Result readJsonFile(io::FileSystem& fs, const std::string& path) {
     LOG_DEBUG(TAG, "readJsonFile: reading %s", path.c_str());
 
     json::Document json;
-    if (!mg::json::readJsonFile(fs, path, json)) {
+    if (!mg::json::readJsonFile(fs, path, json, policy.maxDocumentBytes, policy.maxJsonDepth)) {
         LOG_WARN(TAG, "readJsonFile: invalid JSON in %s", path.c_str());
         return Error("Invalid JSON");
     }
@@ -235,9 +236,9 @@ std::vector<std::string> readPackageDirectories(io::FileSystem& fs, const std::s
 
 } // namespace
 
-Manager::Manager(io::FileSystem& fs, std::string dataRoot) : fs(fs), dataRoot(std::move(dataRoot)) {}
+Manager::Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy) : policy_(policy), fs(fs), dataRoot(std::move(dataRoot)) {}
 
-std::vector<Manager::PackageRecord> Manager::readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot) {
+std::vector<Manager::PackageRecord> Manager::readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot, const ResourcePolicy& policy) {
     std::vector<PackageRecord> installedPackages;
     for (const auto& packageId : readPackageDirectories(fs, paths::packagesRootPath(dataRoot))) {
         if (!utils::isSafeId(packageId)) {
@@ -246,7 +247,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(io::FileSyste
         }
 
         json::Document manifest;
-        if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest) || !manifest.root().isObject()) {
+        if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy.maxDocumentBytes, policy.maxJsonDepth) || !manifest.root().isObject()) {
             LOG_WARN(TAG, "rebuildLibrary: skipping invalid manifest for %s", packageId.c_str());
             continue;
         }
@@ -319,7 +320,7 @@ bool Manager::refreshCacheFromDisk() const {
         if (fs.exists(paths::manifestPath(dataRoot, id))) (void)fs.remove(marker);
         else (void)removeTree(fs, root);
     }
-    cache = readInstalledPackages(fs, dataRoot);
+    cache = readInstalledPackages(fs, dataRoot, policy_);
     rebuildDisplayNames(cache);
     cacheReady = true;
     LOG_INFO(TAG, "refreshCacheFromDisk: cached %u packages", static_cast<unsigned>(cache.size()));
@@ -367,7 +368,7 @@ Result Manager::getPackage(const std::string& packageId) const {
     }
 
     LOG_INFO(TAG, "getPackage: packageId=%s", packageId.c_str());
-    return readJsonFile(fs, paths::manifestPath(dataRoot, packageId));
+    return readJsonFile(fs, paths::manifestPath(dataRoot, packageId), policy_);
 }
 
 bool Manager::listFaces(const std::string& packageId, std::vector<FaceSummary>& out) const {
@@ -432,7 +433,7 @@ Result Manager::getFace(const std::string& packageId, const std::string& faceId)
     if (!fs.exists(paths::manifestPath(dataRoot, packageId))) return Error("Package not committed");
     const std::string path = paths::facePath(dataRoot, packageId, faceId);
     LOG_INFO(TAG, "getFace: packageId=%s faceId=%s path=%s", packageId.c_str(), faceId.c_str(), path.c_str());
-    return readJsonFile(fs, path);
+    return readJsonFile(fs, path, policy_);
 }
 
 bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& assets, std::string& error) {
@@ -517,7 +518,7 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
 Result Manager::importPackage(const std::string& json) {
     LOG_INFO(TAG, "importPackage: input bytes=%u", static_cast<unsigned>(json.size()));
 
-    json::Document input = json::parse(json);
+    json::Document input = json::parse(json, policy_.maxJsonDepth);
     if (!input.valid() || !input.root().isObject()) {
         LOG_ERROR(TAG, "importPackage: invalid package JSON");
         return Error("Invalid package JSON");
@@ -612,6 +613,10 @@ Result Manager::importPackage(json::Reader input) {
         json::Writer faceWriter = faceDocument.writer();
         if (!faceWriter.write(faceDocValue)) return Error("Invalid face payload");
         const std::string faceJson = faceDocument.toString();
+        if (faceJson.size() > policy_.maxDocumentBytes) return Error("Face exceeds installed document byte limit");
+        if (!json::parse(faceJson, policy_.maxJsonDepth).valid()) return Error("Face exceeds JSON nesting limit");
+        gauge::GaugeFace candidate(policy_);
+        if (!candidate.load(faceDocValue)) return Error("Face has invalid properties or exceeds tree/resource limits");
         faceSummaries.push_back(FaceSummary{faceId, faceName});
         LOG_INFO(TAG,
                  "importPackage: face %u id=%s",
@@ -651,6 +656,7 @@ Result Manager::importPackage(json::Reader input) {
         }))
         return Error("Failed to create package manifest");
     const std::string manifestJson = manifest.toString();
+    if (manifestJson.size() > policy_.maxDocumentBytes) return Error("Manifest exceeds installed document byte limit");
     LOG_INFO(TAG, "importPackage: writing manifest %s (%u bytes)", paths::manifestPath(dataRoot, packageId).c_str(), static_cast<unsigned>(manifestJson.size()));
     if (!fs.writeText(paths::manifestPath(dataRoot, packageId) + ".tmp", manifestJson)) {
         LOG_ERROR(TAG, "importPackage: failed to write manifest");
@@ -694,7 +700,7 @@ Result Manager::exportPackage(const std::string& packageId) const {
 
     LOG_INFO(TAG, "exportPackage: packageId=%s", packageId.c_str());
     json::Document manifest;
-    if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest) || !manifest.root().isObject()) {
+    if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !manifest.root().isObject()) {
         LOG_WARN(TAG, "exportPackage: manifest load failed for %s", packageId.c_str());
         return Error("Package not found");
     }
@@ -746,7 +752,7 @@ Result Manager::exportPackage(const std::string& packageId) const {
         json::Document faceDoc;
         const std::string facePath = paths::facePath(dataRoot, packageId, faceId);
         LOG_DEBUG(TAG, "exportPackage: reading face %s", facePath.c_str());
-        if (!mg::json::readJsonFile(fs, facePath, faceDoc) || !faceDoc.root().isObject()) {
+        if (!mg::json::readJsonFile(fs, facePath, faceDoc, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !faceDoc.root().isObject()) {
             LOG_WARN(TAG, "exportPackage: face load failed for %s/%s", packageId.c_str(), faceId.c_str());
             return false;
         }

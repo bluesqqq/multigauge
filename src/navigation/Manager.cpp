@@ -29,10 +29,10 @@ Manager::Manager(
 
 namespace {
 
-bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face) {
+bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face, const ResourcePolicy& policy) {
     if (!value.isObject()) return false;
 
-    auto next = std::make_unique<gauge::GaugeFace>();
+    auto next = std::make_unique<gauge::GaugeFace>(policy);
     if (!next->load(value)) return false;
 
     face = std::move(next);
@@ -42,9 +42,9 @@ bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face) {
 } // namespace
 
 bool Manager::showGauge(ContextId id, const std::string& json) {
-    auto document = json::parse(json);
+    auto document = json::parse(json, packages_.resourcePolicy().maxJsonDepth);
     std::unique_ptr<gauge::GaugeFace> face;
-    if (!document.valid() || !loadFace(document.root(), face)) return false;
+    if (!document.valid() || !loadFace(document.root(), face, packages_.resourcePolicy())) return false;
 
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face));
@@ -56,7 +56,7 @@ bool Manager::showGauge(ContextId id, std::string_view packageId, std::string_vi
     const std::string faceIdCopy(faceId);
     Result result = packages_.getFace(packageIdCopy, faceIdCopy);
     std::unique_ptr<gauge::GaugeFace> face;
-    if (!result.ok || !loadFace(result.data.root(), face)) return false;
+    if (!result.ok || !loadFace(result.data.root(), face, packages_.resourcePolicy())) return false;
 
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face), packageIdCopy, faceIdCopy);

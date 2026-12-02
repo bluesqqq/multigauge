@@ -142,3 +142,15 @@ TEST_CASE("startup removes only marked uncommitted installs and reserves all occ
     REQUIRE(manager.importPackage(R"({"name":"Occupied","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
     CHECK(manager.exportPackage("occupied-2").ok);
 }
+
+TEST_CASE("package policy rejects unreadable documents and invalid known properties") {
+    MemoryFileSystem fs;
+    mg::ResourcePolicy policy;
+    policy.maxDocumentBytes = 128;
+    mg::package::Manager packages(fs, "/data", policy);
+    CHECK_FALSE(packages.importPackage(R"({"name":"P","author":"A","description":"","faces":[{"name":"F","face":{"children":[{"type":"text","text":27}]}}]})").ok);
+    const auto text = std::string(200, 'x');
+    CHECK_FALSE(packages.importPackage("{\"name\":\"P\",\"author\":\"A\",\"description\":\""+text+"\",\"faces\":[{\"name\":\"F\",\"face\":{}}]}").ok);
+    CHECK(mg::json::parse(R"({"text":"brackets [] {}","a":[{}]})", 3).valid());
+    CHECK_FALSE(mg::json::parse("[[[[]]]]", 3).valid());
+}

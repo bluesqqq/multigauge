@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <multigauge/ResourcePolicy.h>
 #include <cstddef>
 #include <memory>
 #include <string_view>
@@ -61,7 +62,7 @@ public:
     //----------[ CTOR + DTOR ]----------//
 
     /// @brief Creates an empty face and its Clay context.
-    GaugeFace();
+    explicit GaugeFace(ResourcePolicy policy = {});
 
     /// @brief Releases every owned element and the Clay context.
     ~GaugeFace();
@@ -192,6 +193,7 @@ private:
     //----------[ NODE ]----------//
 
     /// @brief Stores one owned element and its handle-based tree links.
+    ResourcePolicy policy_;
     struct Node {
         std::unique_ptr<Element> element; ///< Exclusively owned type-specific state.
         ::mg::Rect<float> bounds{0.0f, 0.0f, 0.0f, 0.0f}; ///< Latest layout rectangle.
