@@ -35,3 +35,8 @@ target_link_libraries(multigauge_core_tests
 )
 
 add_test(NAME multigauge_core_tests COMMAND multigauge_core_tests)
+
+# Isolated executable: replacement new/delete must not affect the doctest suite.
+add_executable(multigauge_json_allocation_tests test_json_allocation.cpp)
+target_link_libraries(multigauge_json_allocation_tests PRIVATE multigauge)
+add_test(NAME multigauge_json_allocation_tests COMMAND multigauge_json_allocation_tests)
