@@ -1,5 +1,6 @@
 #include <multigauge/json/Json.h>
 #include <multigauge/text/TextBuffer.h>
+#include <multigauge/graphics/image/ImageDecoder.h>
 
 #include <cstdlib>
 #include <cstdio>
@@ -8,9 +9,11 @@
 namespace {
 bool failLargeAllocation = false;
 int liveAllocations = 0;
+int largeAllocations = 0;
 }
 
 void* operator new(std::size_t size) {
+    if (size >= 4096) ++largeAllocations;
     if (failLargeAllocation && size >= 4096) throw std::bad_alloc{};
     if (void* memory = std::malloc(size ? size : 1)) {
         ++liveAllocations;
@@ -55,5 +58,24 @@ int main() {
     failLargeAllocation = false;
     if (appendedChar || buffer.ok()) return 1;
     buffer.clear();
-    return buffer.append("recovered") && buffer.ok() ? 0 : 1;
+    if (!buffer.append("recovered") || !buffer.ok()) return 1;
+
+    const std::vector<unsigned char> pixels(64 * 64 * 4, 128);
+    std::vector<unsigned char> png;
+    if (lodepng::encode(png, pixels, 64, 64) != 0) return 1;
+    {
+        mg::images::ImageInfo image;
+        largeAllocations = 0;
+        if (!mg::images::decodeImage(png.data(), png.size(), image) || largeAllocations != 1) {
+            std::fprintf(stderr, "PNG must allocate only the final C++ pixel representation\n");
+            return 1;
+        }
+    }
+    const auto beforePng = liveAllocations;
+    caught = false;
+    failLargeAllocation = true;
+    try { mg::images::ImageInfo image; (void)mg::images::decodeImage(png.data(), png.size(), image); }
+    catch (const std::bad_alloc&) { caught = true; }
+    failLargeAllocation = false;
+    return caught && liveAllocations == beforePng ? 0 : 1;
 }
