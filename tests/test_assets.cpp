@@ -257,3 +257,18 @@ TEST_CASE("a late publication error cannot roll back an already visible manifest
     restarted.rebuildLibrary();
     CHECK(restarted.exportPackage("late").ok);
 }
+
+TEST_CASE("embedded tick boundary and portable override preserve reasonable faces") {
+    const auto embedded = mg::ResourcePolicy::embedded();
+    CHECK(embedded.maxTickWork == 2048);
+    CHECK(mg::ResourcePolicy{}.maxTickWork == 65536);
+    for (int work : {64,128,256,512,1024,2048,2049,4096}) {
+        const auto definition = mg::json::parse(std::string(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":)") + std::to_string(work-1) + R"(}}}]}]})");
+        mg::gauge::GaugeFace face(embedded);
+        CHECK(face.load(definition.root()) == (work <= 2048));
+        auto override = embedded;
+        override.maxTickWork = 4096;
+        mg::gauge::GaugeFace larger(override);
+        CHECK(larger.load(definition.root()));
+    }
+}
