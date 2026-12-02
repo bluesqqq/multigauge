@@ -378,6 +378,7 @@ public:
 
     [[nodiscard]]
     bool hasEmbeds() const noexcept {
+        refreshBindings();
         return embedCount_ != 0;
     }
 
@@ -388,6 +389,7 @@ public:
 
     [[nodiscard]]
     bool render(TextBuffer& out) const noexcept {
+        refreshBindings();
         out.clear();
 
         /*
@@ -429,7 +431,12 @@ public:
     }
 
 private:
-    void rebuildCache() noexcept {
+    void refreshBindings() const noexcept {
+        if (registryRevision_ != ValueRegistry::definitionRevision()) rebuildCache();
+    }
+
+    void rebuildCache() const noexcept {
+        registryRevision_ = ValueRegistry::definitionRevision();
         embedCount_ = 0;
         literalFallback_ = false;
 
@@ -506,25 +513,26 @@ private:
         };
     }
 
-    void fallBackToLiteral() noexcept {
+    void fallBackToLiteral() const noexcept {
         embedCount_ = 0;
         literalFallback_ = true;
     }
 
     std::string source_;
 
-    std::array<
+    mutable std::array<
         detail::StringPart,
         MaxEmbeds + 1
     > strings_{};
 
-    std::array<
+    mutable std::array<
         detail::ValueEmbedMetadata,
         MaxEmbeds
     > embeds_{};
 
-    uint8_t embedCount_ = 0;
-    bool literalFallback_ = false;
+    mutable uint8_t embedCount_ = 0;
+    mutable bool literalFallback_ = false;
+    mutable std::uint64_t registryRevision_ = 0;
 };
 
 } // namespace mg::text

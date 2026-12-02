@@ -4,6 +4,7 @@
 #include <multigauge/graphics/TextPaint.h>
 #include <multigauge/graphics/geometry/alignment.h>
 #include <string>
+#include <multigauge/text/EmbeddedText.h>
 
 namespace mg::gauge {
 
@@ -20,7 +21,8 @@ public:
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
 
 private:
-    std::string text_;
+    ::mg::text::EmbeddedText text_;
+    mutable std::string expanded_;
     ::mg::graphics::TextPaint paint_;
     ::mg::Anchor anchor_ = ::mg::Anchor::TopLeft;
     bool useEllipses_ = false;
