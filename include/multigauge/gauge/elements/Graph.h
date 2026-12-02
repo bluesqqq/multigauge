@@ -51,7 +51,8 @@ private:
         std::uint64_t currentTime,
         float windowMilliseconds
     ) const;
-    float valueAtTime(std::uint64_t time) const;
+    // Cursor is an oldest-side index, advanced toward newer samples as time increases.
+    float valueAtTime(std::uint64_t time, std::size_t& cursor) const;
     const TimeValue& sampleAt(std::size_t newestFirstIndex) const;
 
     MG_PROPS_PARENT(Element)

@@ -3,6 +3,7 @@
 #include <multigauge/graphics/Graphics.h>
 #include <multigauge/value/ValueRegistry.h>
 #include "TextGraphicsContext.h"
+#include <multigauge/utils/Math.h>
 
 TEST_CASE("Graph keeps time interpolation through growth, wrapping and window changes") {
     const auto rpm = mg::ValueRegistry::handle(mg::BuiltInValue::engineRPM);
@@ -44,4 +45,49 @@ TEST_CASE("Graph keeps time interpolation through growth, wrapping and window ch
     CHECK(context.rectangles[0].y == 25); // index 195: 6000 RPM
     CHECK(context.rectangles[1].y == 81); // halfway between indices 197 and 198
     CHECK(context.rectangles[2].y == 50); // index 200: 4000 RPM
+}
+
+TEST_CASE("Graph drawing matches independent newest-first interpolation with duplicate times") {
+    const auto rpm = mg::ValueRegistry::handle(mg::BuiltInValue::engineRPM);
+    const auto previous = mg::ValueRegistry::value(rpm);
+    const bool available = mg::ValueRegistry::available(rpm);
+    mg::gauge::Graph graph;
+    auto definition = mg::json::parse(R"({"seconds":2,"value":"engineRPM","graphColor":"#ffffff"})");
+    REQUIRE(graph.loadProperties(definition.root()));
+    TextGraphicsContext context;
+    mg::graphics::Graphics graphics(context);
+    struct Sample { std::uint64_t time; float value; };
+    std::vector<Sample> history;
+    std::uint64_t now = 0;
+    for (int i = 0; i < 1000; ++i) {
+        const unsigned delta = i % 4 == 0 ? 0 : unsigned(i * 17 % 83);
+        now += delta;
+        const float value = float(i * 137 % 8000);
+        REQUIRE(mg::ValueRegistry::set(rpm, value));
+        graph.update(std::chrono::milliseconds(delta));
+        history.insert(history.begin(), {now, value});
+        while (history.size() > 1 && now - history[history.size()-2].time > 2000) history.pop_back();
+        context.rectangles.clear();
+        graph.draw(graphics, {3,7,230,100});
+        REQUIRE(context.rectangles.size() == 24);
+        for (int column = 0; column < 24; ++column) {
+            const auto offset = std::uint64_t(std::lround((1.0f - float(column*10)/230.0f)*2000.0f));
+            const auto time = now > offset ? now - offset : 0;
+            float expected = history.back().value;
+            if (time >= history.front().time) expected = history.front().value;
+            else if (time > history.back().time) {
+                for (std::size_t index=0; index+1<history.size(); ++index) {
+                    const auto& newer=history[index]; const auto& older=history[index+1];
+                    if (newer.time >= time && time >= older.time) {
+                        expected = newer.time == older.time ? newer.value : mg::utils::lerp(newer.value,older.value,
+                            float(newer.time-time)/float(newer.time-older.time));
+                        break;
+                    }
+                }
+            }
+            CHECK(context.rectangles[column].y == int(mg::utils::mapf(expected,0,8000,107,7)));
+        }
+    }
+    (void)mg::ValueRegistry::set(rpm, previous);
+    if (!available) (void)mg::ValueRegistry::invalidate(rpm);
 }

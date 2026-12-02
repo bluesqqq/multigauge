@@ -27,7 +27,7 @@ std::uint64_t Graph::timeAtX(
     return currentTime > offset ? currentTime - offset : 0;
 }
 
-float Graph::valueAtTime(std::uint64_t time) const {
+float Graph::valueAtTime(std::uint64_t time, std::size_t& cursor) const {
     if (memorySize_ == 0) return 0.0f;
     if (memorySize_ == 1) return sampleAt(0).value;
 
@@ -36,22 +36,16 @@ float Graph::valueAtTime(std::uint64_t time) const {
     if (time >= newest.time) return newest.value;
     if (time <= oldest.time) return oldest.value;
 
-    auto newerIndex = memoryBegin_ + memorySize_ - 1;
-    if (newerIndex >= valueMemory_.size()) newerIndex -= valueMemory_.size();
-    for (std::size_t index = 0; index + 1 < memorySize_; ++index) {
-        const auto olderIndex = newerIndex == 0 ? valueMemory_.size() - 1 : newerIndex - 1;
-        const TimeValue& newer = valueMemory_[newerIndex];
-        const TimeValue& older = valueMemory_[olderIndex];
-        if (newer.time >= time && time >= older.time) {
-            const std::uint64_t elapsed = newer.time - older.time;
-            if (elapsed == 0) return newer.value;
-            const float position = static_cast<float>(newer.time - time) /
-                                   static_cast<float>(elapsed);
-            return ::mg::utils::lerp(newer.value, older.value, position);
-        }
-        newerIndex = olderIndex;
-    }
-    return oldest.value;
+    // Queries arrive from left to right. Advance through equal timestamps too,
+    // preserving the newest-first search's choice at an exact sample time.
+    while (cursor > 0 && sampleAt(cursor - 1).time <= time) --cursor;
+    if (cursor == 0) return newest.value;
+    const auto& newer = sampleAt(cursor - 1);
+    const auto& older = sampleAt(cursor);
+    const auto elapsed = newer.time - older.time;
+    if (elapsed == 0) return newer.value;
+    const float position = static_cast<float>(newer.time - time) / static_cast<float>(elapsed);
+    return ::mg::utils::lerp(newer.value, older.value, position);
 }
 
 void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) const {
@@ -72,6 +66,7 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
 
     if (graphColor_) {
         g.setPaint(graphColor_.get());
+        std::size_t cursor = memorySize_ == 0 ? 0 : memorySize_ - 1;
         if (style_ == Style::Line) {
             bool havePrevious = false;
             int previousX = 0;
@@ -79,7 +74,7 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
             for (int x = b.getLeft(); x <= b.getRight(); x += samplePx_) {
                 const float sample = valueAtTime(timeAtX(
                     x, b.getLeft(), b.width, currentTime, windowMilliseconds
-                ));
+                ), cursor);
                 const int y = ::mg::utils::mapf(sample, minimum, maximum, b.getBottom(), b.getTop());
                 if (havePrevious) g.drawLine(previousX, previousY, x, y);
                 previousX = x;
@@ -90,7 +85,7 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
             for (int x = b.getLeft(); x <= b.getRight(); x += samplePx_) {
                 const float sample = valueAtTime(timeAtX(
                     x, b.getLeft(), b.width, currentTime, windowMilliseconds
-                ));
+                ), cursor);
                 const int y = ::mg::utils::mapf(sample, minimum, maximum, b.getBottom(), b.getTop());
                 if (style_ == Style::Dots) {
                     if (y >= b.getTop() && y <= b.getBottom()) g.drawPixel(x, y);
