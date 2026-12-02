@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <new>
 
 #include <multigauge/utils/Math.h>
 
@@ -33,7 +34,9 @@ public:
         if (failed) return false;
 
         if (dynamic) {
-            dynamic->push_back(c);
+            if (dynamic->size() == dynamic->max_size()) { failed = true; return false; }
+            try { dynamic->push_back(c); }
+            catch (const std::bad_alloc&) { failed = true; return false; }
             ++length; return true;
         }
         
@@ -51,7 +54,9 @@ public:
         if (failed) return false;
         
         if (dynamic) {
-            dynamic->append(s);
+            if (s.size() > dynamic->max_size() - dynamic->size()) { failed = true; return false; }
+            try { dynamic->append(s); }
+            catch (const std::bad_alloc&) { failed = true; return false; }
             length += s.size();
             return true;
         }

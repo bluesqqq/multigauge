@@ -1,4 +1,5 @@
 #include <multigauge/json/Json.h>
+#include <multigauge/text/TextBuffer.h>
 
 #include <cstdlib>
 #include <cstdio>
@@ -39,5 +40,20 @@ int main() {
         std::fprintf(stderr, "JSON input allocation failure leaked resources or was not exercised\n");
         return 1;
     }
-    return mg::json::parse(input).valid() ? 0 : 1;
+    if (!mg::json::parse(input).valid()) return 1;
+    std::string output;
+    mg::text::TextBuffer buffer(output);
+    failLargeAllocation = true;
+    const bool appended = buffer.append(input);
+    failLargeAllocation = false;
+    if (appended || buffer.ok() || !output.empty()) return 1;
+    buffer.clear();
+    if (!buffer.append(std::string_view(input).substr(0, 4095))) return 1;
+    while (output.size() < output.capacity()) if (!buffer.append('x')) return 1;
+    failLargeAllocation = true;
+    const bool appendedChar = buffer.append('x');
+    failLargeAllocation = false;
+    if (appendedChar || buffer.ok()) return 1;
+    buffer.clear();
+    return buffer.append("recovered") && buffer.ok() ? 0 : 1;
 }

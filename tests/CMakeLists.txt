@@ -41,9 +41,9 @@ add_test(NAME multigauge_core_tests COMMAND multigauge_core_tests)
 if(NOT EMSCRIPTEN)
   # Emscripten consumers choose their own exception-catching mode. This test
   # injects C++ exceptions and is enforced by the native configurations.
-  add_executable(multigauge_json_allocation_tests test_json_allocation.cpp)
-  target_link_libraries(multigauge_json_allocation_tests PRIVATE multigauge)
-  add_test(NAME multigauge_json_allocation_tests COMMAND multigauge_json_allocation_tests)
+  add_executable(multigauge_allocation_failure_tests test_allocation_failure.cpp)
+  target_link_libraries(multigauge_allocation_failure_tests PRIVATE multigauge)
+  add_test(NAME multigauge_allocation_failure_tests COMMAND multigauge_allocation_failure_tests)
 endif()
 
 add_executable(multigauge_render_allocation_tests test_render_allocation.cpp)
