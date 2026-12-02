@@ -272,8 +272,7 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
 
     rgba textColor = this->textColor.value;
 
-    std::string scratch;
-    scratch.reserve(128);
+    auto& scratch = textWorkspace_.scratch;
 
     auto measureString = [&](const std::string& s) -> int { return s.empty() ? 0 : context->getTextWidth(s.c_str(), family, pt, weight, slant); };
 
@@ -287,16 +286,20 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
     const int ellW = context->getTextWidth("...", family, pt, weight, slant);
     const int hyW  = context->getTextWidth("-", family, pt, weight, slant);
 
-    std::vector<std::string> lines;
-    lines.reserve(maxLines);
+    auto& lines = textWorkspace_.lines;
+    std::size_t lineCount = 0;
+    const auto appendLine = [&](std::string_view value) {
+        if (lineCount == lines.size()) lines.emplace_back();
+        lines[lineCount++].assign(value);
+    };
 
     int cursor = 0;
 
     auto skipSpaces = [&]() { while (cursor < n && text[cursor] == ' ') cursor++; };
 
-    while (cursor < n && (int)lines.size() < maxLines) {
+    while (cursor < n && (int)lineCount < maxLines) {
         if (text[cursor] == '\n') {
-            lines.emplace_back("");
+            appendLine("");
             cursor++;
             continue;
         }
@@ -304,7 +307,8 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
         skipSpaces();
         if (cursor >= n) break;
 
-        std::string line;
+        auto& line = textWorkspace_.line;
+        line.clear();
 
         while (cursor < n && text[cursor] != '\n') {
             int wordStart = cursor;
@@ -314,7 +318,8 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
 
             while (cursor < n && text[cursor] == ' ') cursor++;
 
-            std::string candidate = line;
+            auto& candidate = textWorkspace_.candidate;
+            candidate = line;
             if (!candidate.empty()) candidate.push_back(' ');
             candidate.append(text.data() + wordStart, (size_t)wordLen);
 
@@ -328,7 +333,8 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
                 break;
             }
 
-            std::string base = line;
+            auto& base = textWorkspace_.base;
+            base = line;
             if (!base.empty()) base.push_back(' ');
             int baseW = measureString(base);
 
@@ -378,15 +384,15 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
         }
 
         while (!line.empty() && line.back() == ' ') line.pop_back();
-        lines.push_back(line);
+        appendLine(line);
 
         if (cursor < n && text[cursor] == '\n') cursor++;
     }
 
     const bool truncatedVertically = (cursor < n);
 
-    if (truncatedVertically && useEllipses && !lines.empty()) {
-        std::string& last = lines.back();
+    if (truncatedVertically && useEllipses && lineCount != 0) {
+        std::string& last = lines[lineCount - 1];
 
         if ((int)last.size() >= 3) {
             last.resize(last.size() - 3);
@@ -449,7 +455,7 @@ void Graphics::drawTextArea(const std::string& text, int x, int y, int width, in
     HAlign hAlign = anchorToH(anchor);
     VAlign vAlign = anchorToV(anchor);
 
-    const int visibleLines = (int)lines.size();
+    const int visibleLines = (int)lineCount;
     if (visibleLines <= 0) return;
 
     const int blockHeight = visibleLines * lineHeight;
