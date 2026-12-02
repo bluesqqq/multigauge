@@ -3,6 +3,7 @@
 #include <multigauge/screens/Screen.h>
 
 #include <utility>
+#include <new>
 
 namespace mg::context {
 
@@ -43,11 +44,22 @@ void Context::clearScreen() {
 
 bool Context::setScreen(OwnedScreen screen) {
     if (!screen) return false;
-    if (screen_) screen_->onHide(*this);
-
-    screen_ = std::move(screen);
-    screen_->onShow(*this);
-    return true;
+    // Retain cheap definition/state, but never two complete native image sets.
+    if (screen_) screen_->releaseResources();
+    bool ready = false;
+    try { ready = screen->prepare(*this); } catch (const std::bad_alloc&) {}
+    if (ready) {
+        if (screen_) screen_->onHide(*this);
+        screen_ = std::move(screen);
+        return true;
+    }
+    screen.reset(); // free partial candidate before trying restoration
+    if (screen_) {
+        bool restored = false;
+        try { restored = screen_->prepare(*this); } catch (const std::bad_alloc&) {}
+        if (!restored) screen_.reset(); // frame() already supplies a no-allocation background
+    }
+    return false;
 }
 
 Screen* Context::getScreen() { return screen_.get(); }

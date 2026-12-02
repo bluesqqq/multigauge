@@ -42,6 +42,7 @@ bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face, const
 } // namespace
 
 bool Manager::showGauge(ContextId id, const std::string& json) {
+    try {
     auto document = json::parse(json, packages_.resourcePolicy().maxJsonDepth);
     std::unique_ptr<gauge::GaugeFace> face;
     if (!document.valid() || !loadFace(document.root(), face, packages_.resourcePolicy())) return false;
@@ -49,9 +50,11 @@ bool Manager::showGauge(ContextId id, const std::string& json) {
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face));
     return contexts_.setScreen(id, std::move(screen));
+    } catch (const std::bad_alloc&) { return false; }
 }
 
 bool Manager::showGauge(ContextId id, std::string_view packageId, std::string_view faceId) {
+    try {
     const std::string packageIdCopy(packageId);
     const std::string faceIdCopy(faceId);
     Result result = packages_.getFace(packageIdCopy, faceIdCopy);
@@ -61,6 +64,7 @@ bool Manager::showGauge(ContextId id, std::string_view packageId, std::string_vi
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face), packageIdCopy, faceIdCopy);
     return contexts_.setScreen(id, std::move(screen));
+    } catch (const std::bad_alloc&) { return false; }
 }
 
 #if MG_BUILD_EDITOR

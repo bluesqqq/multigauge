@@ -28,6 +28,9 @@ public:
     /// @brief Draws the loaded image in its layout bounds.
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
 
+public:
+    void releaseResources() noexcept override { image_ = {}; }
+
 private:
     std::string imagePath_;
     ImageFitMode fit_ = ImageFitMode::Fit;

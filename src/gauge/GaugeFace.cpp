@@ -318,7 +318,9 @@ bool GaugeFace::load(json::Reader value) {
     std::size_t count = 0;
     const auto check = [&](auto&& self, json::Reader children, std::size_t depth) -> bool {
         if (!children.valid()) return true;
-        if (!children.isArray() || depth > policy_.maxTreeDepth) return false;
+        if (!children.isArray()) return false;
+        if (children.size() == 0) return true;
+        if (depth > policy_.maxTreeDepth) return false;
         for (std::size_t i = 0; i < children.size(); ++i) {
             if (++count > policy_.maxElements || !children.element(i).isObject() ||
                 !self(self, children.element(i).member("children"), depth + 1)) return false;
@@ -358,7 +360,12 @@ void GaugeFace::update(std::chrono::microseconds delta) {
     }
 }
 
+void GaugeFace::releaseResources() noexcept {
+    for (auto& entry : nodes_) entry.element->releaseResources();
+}
+
 bool GaugeFace::init(std::string_view packageId, ::mg::AssetManager& assetManager, ::mg::graphics::GraphicsContext& context) {
+    releaseResources();
     assetManager.beginFace(policy_);
     bool result = true;
     for (NodeHandle root = firstRoot_; root.valid();) {
@@ -367,6 +374,7 @@ bool GaugeFace::init(std::string_view packageId, ::mg::AssetManager& assetManage
         if (rootNode && !initSubtree(root, packageId, assetManager, context)) result = false;
         root = next;
     }
+    if (!result) releaseResources();
     return result;
 }
 

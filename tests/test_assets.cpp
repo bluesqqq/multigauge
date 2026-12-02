@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <multigauge/editor/Editor.h>
+#include <multigauge/editor/Manager.h>
 #include <multigauge/gauge/GaugeFace.h>
 #include "MemoryFileSystem.h"
 #include <multigauge/json/Json.h>
@@ -165,4 +166,47 @@ TEST_CASE("face policy rejects excessive tree and aggregate tick work") {
     CHECK_FALSE(face.load(tree.root()));
     auto ticks = mg::json::parse(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":2147483647}}}]}]})");
     CHECK_FALSE(face.load(ticks.root()));
+}
+
+#include "TextGraphicsContext.h"
+#include <multigauge/context/Manager.h>
+#include <multigauge/navigation/Manager.h>
+#include <multigauge/graphics/UserPalette.h>
+TEST_CASE("navigation releases candidate images and restores the previous face or empty fallback") {
+    struct Images : TextGraphicsContext {
+        int calls = 0, live = 0, peak = 0, failAt = 0;
+        bool failAll = false;
+        mg::images::Image createNativeImage(const mg::graphics::rgba*, int w, int h) override {
+            ++calls;
+            if (failAll || calls == failAt) return {};
+            ++live; peak = std::max(peak, live);
+            return {w,h,this,[](void* p) { --static_cast<Images*>(p)->live; }};
+        }
+    } graphics;
+    MemoryFileSystem fs;
+    std::vector<unsigned char> png;
+    REQUIRE(lodepng::encode(png, std::vector<unsigned char>(16,255), 2,2) == 0);
+    REQUIRE(fs.writeBytes("/assets/images/p.png", png.data(), png.size()));
+    mg::graphics::UserPalette palette;
+    mg::package::Manager packages(fs, "/data");
+    mg::context::Manager contexts(fs, "/data", palette);
+    mg::editor::Manager editors;
+    mg::navigation::Manager navigation(contexts, packages, editors);
+    const auto id = contexts.add(graphics);
+    const std::string single = R"({"children":[{"type":"image","path":"p.png"}]})";
+    const std::string two = R"({"children":[{"type":"image","path":"p.png"},{"type":"image","path":"p.png"}]})";
+    REQUIRE(navigation.showGauge(id, single));
+    auto* original = contexts.getScreen(id);
+    CHECK(graphics.live == 1);
+    graphics.failAt = graphics.calls + 2;
+    CHECK_FALSE(navigation.showGauge(id, two));
+    CHECK(contexts.getScreen(id) == original);
+    CHECK(graphics.live == 1);
+    CHECK(graphics.peak == 1); // old resource released before any candidate resource
+    graphics.failAll = true;
+    CHECK_FALSE(navigation.showGauge(id, single));
+    CHECK_FALSE(contexts.hasScreen(id));
+    CHECK(graphics.live == 0);
+    graphics.failAll = false;
+    CHECK(navigation.showGauge(id, single));
 }

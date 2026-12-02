@@ -2,6 +2,9 @@
 #include <cstdlib>
 #include <new>
 #include <cstdio>
+#include <multigauge/package/Manager.h>
+#include <multigauge/gauge/elements/Graph.h>
+#include "MemoryFileSystem.h"
 
 namespace { int remaining = -1; bool cFailure = false; }
 void* operator new(std::size_t n) {
@@ -50,5 +53,30 @@ int main() {
             if (!mg::json::parse(input).valid()) return 3;
         }
     }
+
+    // Package allocations may fail after disk mutation. Rebuild must preserve
+    // the survivor and never expose an uncommitted candidate.
+    cFailure = false;
+    const std::string package = R"({"name":"Survivor","author":"A","description":"","faces":[{"name":"F","face":{}}]})";
+    for (int point = 0; point < 180; ++point) {
+        mg::test::MemoryFileSystem fs;
+        mg::package::Manager manager(fs, "/data");
+        if (!manager.importPackage(package).ok) return 4;
+        remaining = point;
+        try { (void)manager.importPackage(package); } catch (const std::bad_alloc&) {}
+        remaining = -1;
+        manager.rebuildLibrary();
+        if (!manager.exportPackage("survivor").ok) return 5;
+    }
+    mg::gauge::Graph graph;
+    remaining = 0;
+    graph.update(std::chrono::milliseconds(1)); // first storage allocation fails locally
+    remaining = -1;
+    if (graph.sampleCount() != 0) return 6;
+    for (int i = 0; i < 8; ++i) graph.update(std::chrono::milliseconds(1));
+    remaining = 0;
+    graph.update(std::chrono::milliseconds(1)); // growth failure compacts existing history
+    remaining = -1;
+    if (graph.sampleCount() > 8 || graph.sampleCount() < 2) return 7;
     return 0;
 }

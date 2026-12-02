@@ -24,6 +24,7 @@ Runtime::Runtime(
 Runtime::~Runtime() { shutdown(); }
 
 bool Runtime::init() {
+    try {
     constexpr const char* TAG = "init";
     if (initialized_) return true;
 
@@ -54,10 +55,13 @@ bool Runtime::init() {
     lastElapsed_ = time_.elapsed();
     initialized_ = true;
     return true;
+    } catch (const std::bad_alloc&) {
+        shutdown();
+        return false;
+    }
 }
 
 void Runtime::shutdown() {
-    if (!initialized_) return;
     recordings_.reset();
     controls_.reset();
     navigation_.reset();
