@@ -23,6 +23,8 @@ struct PackageSummary {
     std::string id;
     std::string name;
     std::string author;
+    // Cached manifest metadata; refreshed by import/remove/rebuild, like name/author.
+    std::string description;
 };
 
 } // namespace mg
