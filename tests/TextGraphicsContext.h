@@ -8,12 +8,14 @@ public:
     std::vector<Draw> draws;
     struct Line { int x0, y0, x1, y1; float thickness; };
     std::vector<Line> lines;
+    struct Rectangle { int x, y, width, height; };
+    std::vector<Rectangle> rectangles;
     bool record = true;
     TextGraphicsContext() { draws.reserve(64); }
     void clear(mg::graphics::rgba) override {}
     void pixel(int, int, mg::graphics::rgba) override {}
     void line(int x0, int y0, int x1, int y1, mg::graphics::rgba, float thickness) override { if (record) lines.push_back({x0,y0,x1,y1,thickness}); }
-    void rect(int, int, int, int, mg::graphics::rgba) override {}
+    void rect(int x, int y, int width, int height, mg::graphics::rgba) override { if (record) rectangles.push_back({x,y,width,height}); }
     void strokeRect(int, int, int, int, mg::graphics::rgba, float) override {}
     void roundRect(int, int, int, int, float, mg::graphics::rgba) override {}
     void roundRect(int, int, int, int, float, float, float, float, mg::graphics::rgba) override {}

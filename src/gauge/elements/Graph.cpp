@@ -4,8 +4,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace mg::gauge {
+const Graph::TimeValue& Graph::sampleAt(std::size_t newestFirstIndex) const {
+    auto index = memoryBegin_ + memorySize_ - 1 - newestFirstIndex;
+    if (index >= valueMemory_.size()) index -= valueMemory_.size();
+    return valueMemory_[index];
+}
+
 std::uint64_t Graph::timeAtX(
     int x,
     int left,
@@ -21,24 +28,28 @@ std::uint64_t Graph::timeAtX(
 }
 
 float Graph::valueAtTime(std::uint64_t time) const {
-    if (valueMemory_.empty()) return 0.0f;
-    if (valueMemory_.size() == 1) return valueMemory_.front().value;
+    if (memorySize_ == 0) return 0.0f;
+    if (memorySize_ == 1) return sampleAt(0).value;
 
-    const TimeValue& newest = valueMemory_.front();
-    const TimeValue& oldest = valueMemory_.back();
+    const TimeValue& newest = sampleAt(0);
+    const TimeValue& oldest = sampleAt(memorySize_ - 1);
     if (time >= newest.time) return newest.value;
     if (time <= oldest.time) return oldest.value;
 
-    for (std::size_t index = 0; index + 1 < valueMemory_.size(); ++index) {
-        const TimeValue& newer = valueMemory_[index];
-        const TimeValue& older = valueMemory_[index + 1];
-        if (newer.time < time || time < older.time) continue;
-
-        const std::uint64_t elapsed = newer.time - older.time;
-        if (elapsed == 0) return newer.value;
-        const float position = static_cast<float>(newer.time - time) /
-                               static_cast<float>(elapsed);
-        return ::mg::utils::lerp(newer.value, older.value, position);
+    auto newerIndex = memoryBegin_ + memorySize_ - 1;
+    if (newerIndex >= valueMemory_.size()) newerIndex -= valueMemory_.size();
+    for (std::size_t index = 0; index + 1 < memorySize_; ++index) {
+        const auto olderIndex = newerIndex == 0 ? valueMemory_.size() - 1 : newerIndex - 1;
+        const TimeValue& newer = valueMemory_[newerIndex];
+        const TimeValue& older = valueMemory_[olderIndex];
+        if (newer.time >= time && time >= older.time) {
+            const std::uint64_t elapsed = newer.time - older.time;
+            if (elapsed == 0) return newer.value;
+            const float position = static_cast<float>(newer.time - time) /
+                                   static_cast<float>(elapsed);
+            return ::mg::utils::lerp(newer.value, older.value, position);
+        }
+        newerIndex = olderIndex;
     }
     return oldest.value;
 }
@@ -114,16 +125,29 @@ void Graph::update(std::chrono::microseconds delta) {
     const auto currentTime = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_).count()
     );
-    valueMemory_.insert(
-        valueMemory_.begin(),
-        {value_.valueBase(), currentTime}
-    );
-    const auto expired = std::find_if(valueMemory_.begin(), valueMemory_.end(),
-        [this, currentTime](const TimeValue& sample) {
-            return currentTime - sample.time > seconds_ * 1000.0f + bufferMilliseconds_;
-        });
-    if (expired != valueMemory_.end() && std::next(expired) != valueMemory_.end()) {
-        valueMemory_.erase(std::next(expired), valueMemory_.end());
+    if (memorySize_ == valueMemory_.size()) {
+        const auto oldCapacity = valueMemory_.size();
+        if (oldCapacity == valueMemory_.max_size()) throw std::length_error("Graph history is too large");
+        const auto newCapacity = oldCapacity == 0 ? std::size_t{8} :
+            oldCapacity + std::min(oldCapacity, valueMemory_.max_size() - oldCapacity);
+        std::vector<TimeValue> expanded(newCapacity);
+        for (std::size_t index = 0; index < memorySize_; ++index) {
+            expanded[index] = sampleAt(memorySize_ - 1 - index);
+        }
+        valueMemory_.swap(expanded);
+        memoryBegin_ = 0;
+    }
+    auto next = memoryBegin_ + memorySize_;
+    if (next >= valueMemory_.size()) next -= valueMemory_.size();
+    valueMemory_[next] = {value_.valueBase(), currentTime};
+    ++memorySize_;
+
+    // Keep the first expired sample for interpolation at the window boundary,
+    // matching the previous newest-first vector's trimming behavior.
+    while (memorySize_ > 1 && currentTime - sampleAt(memorySize_ - 2).time >
+           seconds_ * 1000.0f + bufferMilliseconds_) {
+        if (++memoryBegin_ == valueMemory_.size()) memoryBegin_ = 0;
+        --memorySize_;
     }
 }
 } // namespace mg::gauge
