@@ -9,6 +9,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_value_view.cpp
   test_value_embed.cpp
   test_text_layout.cpp
+  test_image_decode.cpp
   test_properties.cpp
   test_polymorphic_registry.cpp
   test_colors.cpp

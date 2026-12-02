@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <limits>
 
 namespace mg::graphics {
 
@@ -82,6 +83,10 @@ class GraphicsContext {
 
         //----------[ IMAGE ]----------//
         virtual Image createNativeImage(const rgba* pixels, int w, int h) = 0;
+        /// Maximum RGBA decode payload accepted for the next image load, in
+        /// bytes. A backend may return current headroom; this is not an
+        /// allocation guarantee. The portable default imposes no device limit.
+        virtual std::size_t imageDecodeByteBudget() const noexcept { return std::numeric_limits<std::size_t>::max(); }
 
         virtual void drawImage(const Image& img, int x, int y) = 0;
         virtual void drawImageRotated(const Image& img, int x, int y, float angle, int pivotX, int pivotY) = 0;

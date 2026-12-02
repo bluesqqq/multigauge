@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <vector>
 #include <algorithm>
+#include <limits>
 
 namespace mg::images {
 
@@ -54,6 +55,7 @@ enum class ImageType : std::uint8_t {
 
 /// @brief Identifies an image format from its byte signature.
 inline ImageType detectImageType(const uint8_t* data, size_t size) {
+    if (!data) return ImageType::Unknown;
     if (size >= 2 && data[0] == 'B' && data[1] == 'M') return ImageType::BMP;
     if (size >= 8 &&
         data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 &&
@@ -66,6 +68,17 @@ inline ImageType detectImageType(const uint8_t* data, size_t size) {
 
 /// @brief Decodes an image by detecting its format and delegating to its format-specific decoder.
 bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out);
+/// Additional caller-selected decoded-pixel budget. The three-argument overload
+/// retains the portable default; formats are checked before allocating pixels.
+bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels);
+
+inline bool checkedImagePixels(std::uint64_t width, std::uint64_t height, size_t maxPixels, size_t& count) {
+    if (!width || !height || width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max()) return false;
+    const auto limit = std::min(maxPixels, static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(rgba));
+    if (width > limit || height > limit / width) return false;
+    count = static_cast<size_t>(width * height);
+    return true;
+}
 
 //----------------------[ BMP ]----------------------//
 
@@ -74,7 +87,7 @@ static inline bool canDecodeBMP(const uint8_t* data, size_t size) {
     return data[0] == 'B' && data[1] == 'M';
 }
 
-static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
+static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
     out = ImageInfo{};
 
     if (!canDecodeBMP(data, size)) {
@@ -99,7 +112,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
         LOG_ERROR("BMP", "Missing DIB header.");
         return false;
     }
-    if (14 + (size_t)dibSize > size) {
+    if (dibSize > size - 14) {
         LOG_ERROR("BMP", "Truncated DIB header.");
         return false;
     }
@@ -126,13 +139,20 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
         LOG_ERROR("BMP", "Invalid planes (expected 1, got %u)", (unsigned)planes);
         return false;
     }
-    if (width <= 0 || height == 0) {
+    if (width <= 0 || height == 0 || height == std::numeric_limits<int32_t>::min()) {
         LOG_ERROR("BMP", "Invalid dimensions (W=%d, H=%d)", (int)width, (int)height);
         return false;
     }
 
     const bool topDown = (height < 0);
     const int32_t absH = topDown ? -height : height;
+    size_t pixelCount = 0;
+    if (!checkedImagePixels(width, absH, maxPixels, pixelCount) ||
+        !(bpp == 1 || bpp == 4 || bpp == 8 || bpp == 16 || bpp == 24 || bpp == 32)) return false;
+    const std::uint64_t stride = ((std::uint64_t(width) * bpp + 31) / 32) * 4;
+    if (stride > (size - pixelOffset) / static_cast<size_t>(absH)) return false;
+    const size_t inStride = static_cast<size_t>(stride);
+    const size_t pixelBase = pixelOffset;
 
     // Reject RLE
     if (compression == BI_RLE8 || compression == BI_RLE4) {
@@ -175,11 +195,12 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
     if (bpp <= 8) {
         uint32_t paletteEntries = colorsUsed;
         if (paletteEntries == 0) paletteEntries = 1u << bpp;
+        if (paletteEntries > (1u << bpp)) return false;
 
         const size_t palOffset = 14 + (size_t)dibSize;
         const size_t palBytes = (size_t)paletteEntries * 4;
 
-        if (palOffset + palBytes > size) {
+        if (palOffset > pixelOffset || palBytes > pixelOffset - palOffset) {
             LOG_ERROR("BMP", "Truncated palette.");
             return false;
         }
@@ -199,25 +220,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
 
     out.width = outW;
     out.height = outH;
-    out.pixels.assign((size_t)outW * (size_t)outH, rgba{0,0,0,0});
-
-    auto rowStrideBytes = [&](int w, uint16_t bitsPerPixel) -> size_t {
-        const size_t bits = (size_t)w * (size_t)bitsPerPixel;
-        const size_t bytes = (bits + 7) / 8;
-        return (bytes + 3) & ~size_t(3);
-    };
-
-    const size_t inStride = rowStrideBytes(outW, bpp);
-    const size_t pixelBase = (size_t)pixelOffset;
-
-    if (pixelBase >= size) {
-        LOG_ERROR("BMP", "Pixel data starts out of bounds.");
-        return false;
-    }
-    if (pixelBase + inStride * (size_t)outH > size) {
-        LOG_ERROR("BMP", "Pixel data truncated (need %u bytes).", (unsigned)(inStride * (size_t)outH));
-        return false;
-    }
+    out.pixels.assign(pixelCount, rgba{0,0,0,0});
 
     auto writeRGBA = [&](int x, int y, rgba px) {
         out.pixels[(size_t)y * (size_t)outW + (size_t)x] = px;
@@ -347,7 +350,7 @@ static inline bool canDecodePNG(const uint8_t* data, size_t size) {
            data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A;
 }
 
-static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out) {
+static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
     out = ImageInfo{};
 
     if (!canDecodePNG(data, size)) {
@@ -357,6 +360,9 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out) {
 
     std::vector<unsigned char> pngBytes; // RGBA8888 bytes
     unsigned w = 0, h = 0;
+    lodepng::State state;
+    size_t pxCount = 0;
+    if (lodepng_inspect(&w, &h, &state, data, size) != 0 || !checkedImagePixels(w, h, maxPixels, pxCount)) return false;
 
     const unsigned err = lodepng::decode(pngBytes, w, h, data, size);
     if (err != 0) {
@@ -369,7 +375,6 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out) {
         return false;
     }
 
-    const size_t pxCount = (size_t)w * (size_t)h;
     const size_t needBytes = pxCount * 4;
 
     if (pngBytes.size() < needBytes) {
@@ -510,7 +515,7 @@ static int tjpgd_out_cb(JDEC* jd, void* bitmap, JRECT* rect) {
     return 1; // non-zero tells tjpgd to continue
 }
 
-static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out) {
+static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
     out = ImageInfo{};
 
     if (!canDecodeJPG(data, size)) {
@@ -539,9 +544,11 @@ static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out) {
         return false;
     }
 
+    size_t pixelCount = 0;
+    if (!checkedImagePixels(jd.width, jd.height, maxPixels, pixelCount)) return false;
     out.width  = (int)jd.width;
     out.height = (int)jd.height;
-    out.pixels.assign((size_t)out.width * (size_t)out.height, rgba{0,0,0,0});
+    out.pixels.assign(pixelCount, rgba{0,0,0,0});
 
     // scale: 0=full, 1=1/2, 2=1/4, 3=1/8
     const uint8_t scale = 0;
@@ -555,11 +562,27 @@ static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out) {
     return true;
 }
 
+static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out) {
+    return decodeBMP(data, size, out, std::numeric_limits<size_t>::max());
+}
+
+static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out) {
+    return decodePNG(data, size, out, std::numeric_limits<size_t>::max());
+}
+
+static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out) {
+    return decodeJPG(data, size, out, std::numeric_limits<size_t>::max());
+}
+
 inline bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out) {
+    return decodeImage(data, size, out, std::numeric_limits<size_t>::max());
+}
+
+inline bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
     switch (detectImageType(data, size)) {
-        case ImageType::BMP: return decodeBMP(data, size, out);
-        case ImageType::PNG: return decodePNG(data, size, out);
-        case ImageType::JPG: return decodeJPG(data, size, out);
+        case ImageType::BMP: return decodeBMP(data, size, out, maxPixels);
+        case ImageType::PNG: return decodePNG(data, size, out, maxPixels);
+        case ImageType::JPG: return decodeJPG(data, size, out, maxPixels);
         default: return false;
     }
 }
