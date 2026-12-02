@@ -137,6 +137,10 @@ public:
 
     static void clearUsers() noexcept;
 
+    /// Changes when user definitions are added or removed, never for readings.
+    /// Caches of resolved bindings can compare this token before reuse.
+    [[nodiscard]] static std::uint64_t definitionRevision() noexcept;
+
     /* ----- CAPACITY QUERIES ----- */
 
     [[nodiscard]]

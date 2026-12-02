@@ -25,6 +25,32 @@ TEST_CASE("EmbeddedText leaves ordinary strings unchanged") {
     CHECK(output.view() == "static text");
 }
 
+TEST_CASE("cached EmbeddedText refreshes removed and newly defined user bindings") {
+    mg::ValueRegistry::clearUsers();
+    mg::text::EmbeddedText text("{cacheValue.0}");
+    std::array<char, 64> storage{};
+    mg::text::TextBuffer output(storage.data(), storage.size());
+    REQUIRE(text.render(output));
+    CHECK(output.view() == text.source());
+    const auto first = mg::ValueRegistry::add("cacheValue", "Cache", mg::percentage, 0, 100);
+    REQUIRE(first.valid());
+    REQUIRE(mg::ValueRegistry::set(first, 25));
+    REQUIRE(text.render(output));
+    CHECK(output.view() == "25%");
+    REQUIRE(mg::ValueRegistry::remove(first));
+    REQUIRE(text.render(output));
+    CHECK(output.view() == text.source());
+    const auto second = mg::ValueRegistry::add("cacheValue", "Cache", mg::percentage, 0, 100);
+    REQUIRE(second.valid());
+    REQUIRE(mg::ValueRegistry::set(second, 42));
+    REQUIRE(text.render(output));
+    CHECK(output.view() == "42%");
+    text.setSource("changed {cacheValue.0}");
+    REQUIRE(text.render(output));
+    CHECK(output.view() == "changed 42%");
+    mg::ValueRegistry::clearUsers();
+}
+
 TEST_CASE("EmbeddedText codec remains a JSON string codec") {
     mg::text::EmbeddedText text;
     mg::json::Document source = mg::json::parse("\"Value: {engineRPM}\"");
