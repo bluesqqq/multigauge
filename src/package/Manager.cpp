@@ -249,6 +249,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(io::FileSyste
         }
 
         record.summary.name = record.name;
+        (void)getStringMember(manifest.root(), "description", record.summary.description);
 
         const json::Reader facesValue = json::getArrayMember(manifest.root(), "faces");
         if (!facesValue.valid()) {
@@ -634,6 +635,7 @@ Result Manager::importPackage(json::Reader input) {
     newRecord.summary.id = packageId;
     newRecord.summary.name = packageName;
     newRecord.summary.author = packageAuthor;
+    newRecord.summary.description = packageDescription;
     newRecord.faces = std::move(faceSummaries);
 
     auto insertIt = std::lower_bound(cache.begin(), cache.end(), packageId, [](const PackageRecord& record, const std::string& id) {

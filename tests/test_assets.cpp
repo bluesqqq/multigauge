@@ -15,6 +15,25 @@ using mg::test::MemoryFileSystem;
 
 } // namespace
 
+TEST_CASE("package summary descriptions refresh on import rebuild and removal") {
+    MemoryFileSystem fs;
+    mg::package::Manager packages(fs, "/data");
+    REQUIRE(packages.importPackage(R"({"name":"Metadata","author":"A","description":"first","faces":[{"name":"Face","face":{"children":[]}}]})").ok);
+    std::vector<mg::PackageSummary> summaries;
+    REQUIRE(packages.listPackages(summaries));
+    REQUIRE(summaries.size() == 1);
+    CHECK(summaries.front().description == "first");
+    REQUIRE(fs.writeText("/data/packages/metadata/manifest.json",
+        R"({"name":"Metadata","author":"A","description":"changed","faces":[{"id":"face","name":"Face"}],"assets":[]})"));
+    packages.rebuildLibrary();
+    REQUIRE(packages.listPackages(summaries));
+    REQUIRE(summaries.size() == 1);
+    CHECK(summaries.front().description == "changed");
+    REQUIRE(packages.removePackage("metadata").ok);
+    REQUIRE(packages.listPackages(summaries));
+    CHECK(summaries.empty());
+}
+
 TEST_CASE("editor package assets survive save load and history") {
     mg::editor::Editor editor;
     REQUIRE(editor.setAsset({"logo.png", "image/png", "AQID"}));
