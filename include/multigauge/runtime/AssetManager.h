@@ -8,6 +8,7 @@
 #include <multigauge/json/Json.h>
 
 #include <cstddef>
+#include <multigauge/ResourcePolicy.h>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,10 +21,15 @@ class AssetManager {
     private:
         io::FileSystem* fs;
         std::string dataRoot;
+        ResourcePolicy policy_;
+        std::size_t nativeBytes_ = 0;
 
     public:
         AssetManager(io::FileSystem& fs, std::string dataRoot) : fs(&fs), dataRoot(std::move(dataRoot)) {}
 
+        /// Starts accounting for one face initialization. Call after releasing
+        /// resources from a previous initialization; repeated references count.
+        void beginFace(ResourcePolicy policy) noexcept { policy_ = policy; nativeBytes_ = 0; }
         /// @brief Reads and parses a JSON document from the filesystem.
         /// @param path Filesystem path to the JSON document.
         /// @param out Receives the parsed document when this function returns true.

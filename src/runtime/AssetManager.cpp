@@ -80,8 +80,13 @@ bool AssetManager::loadImage(graphics::GraphicsContext& ctx, std::string_view pa
             return false;
         }
 
+        const auto nativeBpp = ctx.nativeImageBytesPerPixel();
+        if (!nativeBpp || nativeBytes_ > policy_.maxNativeImageBytes) return false;
+        const auto maxPixels = std::min({ctx.imageDecodeByteBudget() / sizeof(graphics::rgba),
+            policy_.maxImageDecodeBytes / sizeof(graphics::rgba),
+            (policy_.maxNativeImageBytes - nativeBytes_) / nativeBpp});
         images::ImageInfo info;
-        if (!images::decodeImage(data.data(), data.size(), info, ctx.imageDecodeByteBudget() / sizeof(graphics::rgba))) {
+        if (!images::decodeImage(data.data(), data.size(), info, maxPixels)) {
             LOG_ERROR(TAG, "Failed to decode image: %s", path.c_str());
             return false;
         }
@@ -93,6 +98,7 @@ bool AssetManager::loadImage(graphics::GraphicsContext& ctx, std::string_view pa
             return false;
         }
 
+        nativeBytes_ += info.pixels.size() * nativeBpp;
         LOG_INFO(TAG, "Image ready: %s (%d x %d)", path.c_str(), out.width, out.height);
 
         return true;

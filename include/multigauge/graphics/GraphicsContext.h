@@ -83,6 +83,8 @@ class GraphicsContext {
 
         //----------[ IMAGE ]----------//
         virtual Image createNativeImage(const rgba* pixels, int w, int h) = 0;
+        /// Native pixel payload accounting (excludes backend/allocator metadata).
+        virtual std::size_t nativeImageBytesPerPixel() const noexcept { return sizeof(rgba); }
         /// Maximum RGBA decode payload accepted for the next image load, in
         /// bytes. A backend may return current headroom; this is not an
         /// allocation guarantee. The portable default imposes no device limit.

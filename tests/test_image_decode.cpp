@@ -75,3 +75,64 @@ TEST_CASE("JPEG checks decoded pixel budgets before allocating output") {
     REQUIRE(image.pixels.size() == 4);
     CHECK(image.pixels[0].a == 255);
 }
+
+TEST_CASE("PNG source scanline budget supports bit depths and Adam7 and rejects inflated excess") {
+    const std::vector<unsigned char> pixels(17 * 13 * 4, 255);
+    for (auto type : {LCT_GREY, LCT_RGB, LCT_GREY_ALPHA, LCT_RGBA}) {
+        for (unsigned depth : {1u,2u,4u,8u,16u}) {
+            if (type != LCT_GREY && depth < 8) continue;
+            for (unsigned interlace : {0u,1u}) {
+                lodepng::State state;
+                state.encoder.auto_convert = 0;
+                state.info_png.color.colortype = type;
+                state.info_png.color.bitdepth = depth;
+                state.info_png.interlace_method = interlace;
+                std::vector<unsigned char> png;
+                REQUIRE(lodepng::encode(png, pixels, 17, 13, state) == 0);
+                mg::images::ImageInfo image;
+                REQUIRE(mg::images::decodeImage(png.data(), png.size(), image, 17 * 13));
+                CHECK(image.pixels.size() == 17 * 13);
+            }
+        }
+    }
+    std::vector<unsigned char> png;
+    REQUIRE(lodepng::encode(png, pixels, 17, 13) == 0);
+    for (int offset : {16,20}) { png[offset]=png[offset+1]=png[offset+2]=0; png[offset+3]=1; }
+    lodepng_chunk_generate_crc(png.data()+8);
+    mg::images::ImageInfo image;
+    CHECK_FALSE(mg::images::decodeImage(png.data(), png.size(), image, 1));
+    CHECK(image.pixels.empty());
+}
+
+#include "MemoryFileSystem.h"
+#include "TextGraphicsContext.h"
+#include <multigauge/runtime/AssetManager.h>
+TEST_CASE("face image accounting charges repeated references and survives native allocation failure") {
+    struct Images : TextGraphicsContext {
+        int creates = 0;
+        bool fail = false;
+        mg::images::Image createNativeImage(const mg::graphics::rgba*, int w, int h) override {
+            if (fail) throw std::bad_alloc{};
+            ++creates;
+            return {w,h,new int(1),[](void* p) { delete static_cast<int*>(p); }};
+        }
+    } context;
+    mg::test::MemoryFileSystem fs;
+    const auto bmp = bitmap();
+    REQUIRE(fs.writeBytes("/data/packages/p/assets/images/p.bmp", bmp.data(), bmp.size()));
+    mg::AssetManager assets(fs, "/data");
+    mg::ResourcePolicy policy;
+    policy.maxNativeImageBytes = 8;
+    assets.beginFace(policy);
+    mg::images::Image first, second, third;
+    context.fail = true;
+    CHECK_FALSE(assets.loadImage(context, "p", "p.bmp", first));
+    context.fail = false;
+    REQUIRE(assets.loadImage(context, "p", "p.bmp", first));
+    REQUIRE(assets.loadImage(context, "p", "p.bmp", second));
+    CHECK_FALSE(assets.loadImage(context, "p", "p.bmp", third));
+    CHECK(context.creates == 2);
+    first = {}; second = {};
+    assets.beginFace(policy);
+    CHECK(assets.loadImage(context, "p", "p.bmp", third));
+}

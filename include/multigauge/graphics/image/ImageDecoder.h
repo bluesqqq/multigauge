@@ -352,6 +352,30 @@ static inline bool canDecodePNG(const uint8_t* data, size_t size) {
            data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A;
 }
 
+// Exact filtered scanline bytes for PNG's source color depth, including Adam7.
+inline bool pngScanlineBytes(unsigned w, unsigned h, const LodePNGInfo& info, size_t& bytes) {
+    const size_t bpp = lodepng_get_bpp(&info.color);
+    if (!bpp || info.interlace_method > 1) return false;
+    bytes = 0;
+    const auto pass = [&](size_t width, size_t height) {
+        if (!width || !height) return true;
+        if (width > (std::numeric_limits<size_t>::max() - 7) / bpp) return false;
+        const size_t row = (width * bpp + 7) / 8 + 1; // filter byte per row
+        if (height > (std::numeric_limits<size_t>::max() - bytes) / row) return false;
+        bytes += row * height;
+        return true;
+    };
+    if (!info.interlace_method) return pass(w, h);
+    constexpr unsigned xStart[]{0,4,0,2,0,1,0}, yStart[]{0,0,4,0,2,0,1};
+    constexpr unsigned xStep[]{8,8,4,4,2,2,1}, yStep[]{8,8,8,4,4,2,2};
+    for (unsigned i = 0; i < 7; ++i) {
+        const size_t pw = w > xStart[i] ? (size_t(w) - xStart[i] + xStep[i] - 1) / xStep[i] : 0;
+        const size_t ph = h > yStart[i] ? (size_t(h) - yStart[i] + yStep[i] - 1) / yStep[i] : 0;
+        if (!pass(pw, ph)) return false;
+    }
+    return true;
+}
+
 static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
     out = ImageInfo{};
 
@@ -368,7 +392,16 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
     // Own the C decoder output directly. The C++ wrapper otherwise copies this
     // entire RGBA buffer into a byte vector before our typed-pixel conversion.
     unsigned char* decoded = nullptr;
-    const unsigned err = lodepng_decode32(&decoded, &w, &h, data, size);
+    size_t scanlines = 0;
+    if (!pngScanlineBytes(w, h, state.info_png, scanlines)) return false;
+    state.decoder.zlibsettings.max_output_size = scanlines;
+    state.decoder.read_text_chunks = 0;
+    state.decoder.remember_unknown_chunks = 0;
+    // ICC data is not consumed by the renderer; keep ancillary expansion bounded.
+    state.decoder.max_icc_size = scanlines;
+    state.info_raw.colortype = LCT_RGBA;
+    state.info_raw.bitdepth = 8;
+    const unsigned err = lodepng_decode(&decoded, &w, &h, &state, data, size);
     const std::unique_ptr<unsigned char, decltype(&std::free)> pngBytes(decoded, &std::free);
     if (err != 0) {
         LOG_ERROR("PNG", "Decode failed: %s", lodepng_error_text(err));

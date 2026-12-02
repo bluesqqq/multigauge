@@ -1,5 +1,6 @@
 #include <multigauge/gauge/GaugeFace.h>
 #include <multigauge/graphics/Graphics.h>
+#include <multigauge/runtime/AssetManager.h>
 
 #define CLAY_IMPLEMENTATION
 #include <clay.h>
@@ -342,6 +343,7 @@ void GaugeFace::update(std::chrono::microseconds delta) {
 }
 
 bool GaugeFace::init(std::string_view packageId, ::mg::AssetManager& assetManager, ::mg::graphics::GraphicsContext& context) {
+    assetManager.beginFace(policy_);
     bool result = true;
     for (NodeHandle root = firstRoot_; root.valid();) {
         const Node* rootNode = node(root);
