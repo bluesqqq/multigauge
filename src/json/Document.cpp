@@ -1,18 +1,20 @@
 #include <multigauge/json/Document.h>
 #include "implementations/rapidjson.h"
+#include <memory>
 
 namespace mg::json {
 
 Document parse(std::string_view text) {
-    auto* storage = new implementations::rapidjson::Storage;
-    storage->buffer.assign(text.data(), text.size());
+    auto storage = std::make_unique<implementations::rapidjson::Storage>();
+    if (text.size() >= storage->buffer.max_size()) return {};
+    storage->buffer.reserve(text.size() + 1);
+    storage->buffer.assign(text);
     storage->buffer.push_back('\0');
     storage->document.ParseInsitu(storage->buffer.data());
     if (storage->document.HasParseError()) {
-        delete storage;
         return {};
     }
-    return Document::adopt(implementations::rapidjson::documentBackend, storage);
+    return Document::adopt(implementations::rapidjson::documentBackend, storage.release());
 }
 
 Document object() {
