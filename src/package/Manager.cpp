@@ -446,7 +446,7 @@ Result Manager::getFace(const std::string& packageId, const std::string& faceId)
     return readJsonFile(fs, path, policy_);
 }
 
-bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& assets, std::string& error) {
+bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& assets, std::string& error, const ResourcePolicy& policy) {
     if (!input.isObject()) {
         error = "Invalid package JSON";
         return false;
@@ -483,10 +483,6 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
         return false;
     }
 
-    if (!readAssetMetadata(input.member("assets"), assets, error)) {
-        return false;
-    }
-
     const json::Reader faces = input.member("faces");
     if (!faces.isArray() || faces.size() == 0) {
         error = "Package must contain at least one face";
@@ -520,6 +516,17 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
             error = "Face payload must be an object";
             return false;
         }
+        std::size_t bytes = 0;
+        const auto size = json::measure(faceEntry.member("face"), bytes, policy.maxDocumentBytes, policy.maxJsonDepth);
+        if (size != json::EncodeStatus::Ok) {
+            error = size == json::EncodeStatus::TooLarge ? "Face exceeds installed document byte limit" :
+                    size == json::EncodeStatus::TooDeep ? "Face exceeds JSON nesting limit" : "Invalid face payload";
+            return false;
+        }
+    }
+
+    if (!readAssetMetadata(input.member("assets"), assets, error)) {
+        return false;
     }
 
     return true;
@@ -540,7 +547,7 @@ Result Manager::importPackage(const std::string& json) {
 Result Manager::importPackage(json::Reader input) {
     std::string validationError;
     std::vector<AssetMetadata> assetMetadata;
-    if (!validatePackageDocument(input, assetMetadata, validationError)) {
+    if (!validatePackageDocument(input, assetMetadata, validationError, policy_)) {
         LOG_ERROR(TAG, "importPackage: %s", validationError.c_str());
         return Error(validationError);
     }
@@ -619,12 +626,9 @@ Result Manager::importPackage(json::Reader input) {
 
         const std::string faceId = uniqueSlug(faceName, usedFaceIds);
         const std::string faceStoragePath = paths::facePath(dataRoot, packageId, faceId);
-        json::Document faceDocument = json::object();
-        json::Writer faceWriter = faceDocument.writer();
-        if (!faceWriter.write(faceDocValue)) return Error("Invalid face payload");
-        const std::string faceJson = faceDocument.toString();
-        if (faceJson.size() > policy_.maxDocumentBytes) return Error("Face exceeds installed document byte limit");
-        if (!json::parse(faceJson, policy_.maxJsonDepth).valid()) return Error("Face exceeds JSON nesting limit");
+        std::string faceJson;
+        if (json::encode(faceDocValue, faceJson, policy_.maxDocumentBytes, policy_.maxJsonDepth) != json::EncodeStatus::Ok)
+            return Error("Invalid face payload");
         gauge::GaugeFace candidate(policy_);
         if (!candidate.load(faceDocValue)) return Error(candidate.loadError());
         faceSummaries.push_back(FaceSummary{faceId, faceName});
@@ -665,8 +669,9 @@ Result Manager::importPackage(json::Reader input) {
                    });
         }))
         return Error("Failed to create package manifest");
-    const std::string manifestJson = manifest.toString();
-    if (manifestJson.size() > policy_.maxDocumentBytes) return Error("Manifest exceeds installed document byte limit");
+    std::string manifestJson;
+    if (json::encode(manifest.root(), manifestJson, policy_.maxDocumentBytes, policy_.maxJsonDepth) != json::EncodeStatus::Ok)
+        return Error("Manifest exceeds installed document byte limit");
     LOG_INFO(TAG, "importPackage: writing manifest %s (%u bytes)", paths::manifestPath(dataRoot, packageId).c_str(), static_cast<unsigned>(manifestJson.size()));
     if (!fs.writeText(paths::manifestPath(dataRoot, packageId) + ".tmp", manifestJson)) {
         LOG_ERROR(TAG, "importPackage: failed to write manifest");
