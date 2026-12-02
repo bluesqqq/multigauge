@@ -6,6 +6,7 @@
 #include <multigauge/io/Log.h>
 #include <multigauge/utils/Json.h>
 #include <multigauge/utils/Text.h>
+#include <new>
 
 namespace mg {
 
@@ -59,41 +60,46 @@ bool AssetManager::removeAsset(std::string_view packageId, std::string_view name
 
 bool AssetManager::loadImage(graphics::GraphicsContext& ctx, std::string_view packageId, const std::string& p, images::Image& out) {
     constexpr const char* TAG = "AssetManager::loadImage";
+    try {
 
-    if (!utils::isSafeId(packageId, true) || !utils::isSafeFileName(p)) {
-        LOG_ERROR(TAG, "Invalid image asset name: %s", p.c_str());
+        if (!utils::isSafeId(packageId, true) || !utils::isSafeFileName(p)) {
+            LOG_ERROR(TAG, "Invalid image asset name: %s", p.c_str());
+            return false;
+        }
+
+        const std::string path = paths::assetPath(dataRoot, packageId, paths::imagesDir, p);
+
+        if (!fs->exists(path)) {
+            LOG_ERROR(TAG, "Image does not exist: %s", path.c_str());
+            return false;
+        }
+
+        std::vector<uint8_t> data;
+        if (!fs->readBytes(path, data, 64 * 1024) || data.empty()) {
+            LOG_ERROR(TAG, "Failed to read image: %s", path.c_str());
+            return false;
+        }
+
+        images::ImageInfo info;
+        if (!images::decodeImage(data.data(), data.size(), info, ctx.imageDecodeByteBudget() / sizeof(graphics::rgba))) {
+            LOG_ERROR(TAG, "Failed to decode image: %s", path.c_str());
+            return false;
+        }
+
+        out = ctx.createNativeImage(info.pixels.data(), info.width, info.height);
+
+        if (out.empty()) {
+            LOG_ERROR(TAG, "Failed to create native image: %s", path.c_str());
+            return false;
+        }
+
+        LOG_INFO(TAG, "Image ready: %s (%d x %d)", path.c_str(), out.width, out.height);
+
+        return true;
+    } catch (const std::bad_alloc&) {
+        LOG_ERROR(TAG, "Not enough memory to load image: %s", p.c_str());
         return false;
     }
-
-    const std::string path = paths::assetPath(dataRoot, packageId, paths::imagesDir, p);
-
-    if (!fs->exists(path)) {
-        LOG_ERROR(TAG, "Image does not exist: %s", path.c_str());
-        return false;
-    }
-
-    std::vector<uint8_t> data;
-    if (!fs->readBytes(path, data, 64 * 1024) || data.empty()) {
-        LOG_ERROR(TAG, "Failed to read image: %s", path.c_str());
-        return false;
-    }
-
-    images::ImageInfo info;
-    if (!images::decodeImage(data.data(), data.size(), info)) {
-        LOG_ERROR(TAG, "Failed to decode image: %s", path.c_str());
-        return false;
-    }
-
-    out = ctx.createNativeImage(info.pixels.data(), info.width, info.height);
-
-    if (out.empty()) {
-        LOG_ERROR(TAG, "Failed to create native image: %s", path.c_str());
-        return false;
-    }
-
-    LOG_INFO(TAG, "Image ready: %s (%d x %d)", path.c_str(), out.width, out.height);
-
-    return true;
 }
 
 }
