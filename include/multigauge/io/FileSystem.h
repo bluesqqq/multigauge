@@ -80,7 +80,11 @@ class FileSystem {
         /// @brief Removes a file or empty directory.
         virtual bool remove(const std::string& path) = 0;
 
-        /// @brief Renames a file.
+        /// @brief Atomically renames/replaces a file within a directory.
+        /// Package publication requires readers to observe either name state,
+        /// never partial file contents. Durability is backend-specific; hosts
+        /// must document whether successful flush/rename survives power loss.
+        /// Callers serialize mutations of the same paths.
         virtual bool rename(const std::string& from, const std::string& to) = 0;
 
         //----------[ READ / WRITE ]----------//

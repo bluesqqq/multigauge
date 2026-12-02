@@ -105,3 +105,40 @@ TEST_CASE("asset manager resolves assets from an explicit package id") {
     REQUIRE(assets.removeAsset("package", "logo.png"));
     CHECK_FALSE(fs.files.contains("/data/packages/package/assets/images/logo.png"));
 }
+
+TEST_CASE("package installation rollback preserves committed data and retries abandoned staging") {
+    const std::string input = R"({"name":"Safe","author":"A","description":"D","faces":[{"name":"Face","face":{}}]})";
+    for (int fault = 0; fault < 5; ++fault) {
+        MemoryFileSystem fs;
+        mg::package::Manager manager(fs, "/data");
+        REQUIRE(manager.importPackage(input).ok);
+        const auto original = fs.files;
+        if (fault == 0) fs.writeBudget = 1;
+        if (fault == 1) fs.failFlush = true;
+        if (fault == 2) fs.failClose = true;
+        if (fault == 3) fs.failRename = true;
+        if (fault == 4) { fs.writeBudget = 1; fs.failRemove = true; }
+        CHECK_FALSE(manager.importPackage(input).ok);
+        fs.writeBudget.reset(); fs.failFlush = fs.failClose = fs.failRename = fs.failRemove = false;
+        mg::package::Manager reboot(fs, "/data");
+        reboot.rebuildLibrary();
+        CHECK(reboot.exportPackage("safe").ok);
+        for (const auto& [path, bytes] : original) {
+            if (path != "/data/library.json") CHECK(fs.files.at(path) == bytes);
+        }
+        REQUIRE(reboot.importPackage(input).ok);
+        CHECK(reboot.exportPackage("safe-2").ok);
+    }
+}
+TEST_CASE("startup removes only marked uncommitted installs and reserves all occupied identifiers") {
+    MemoryFileSystem fs;
+    REQUIRE(fs.writeText("/data/packages/orphan/.installing", ""));
+    REQUIRE(fs.writeText("/data/packages/orphan/faces/face.json", "{}"));
+    REQUIRE(fs.writeText("/data/packages/occupied/keep", "legacy data"));
+    mg::package::Manager manager(fs, "/data");
+    manager.rebuildLibrary();
+    CHECK_FALSE(fs.exists("/data/packages/orphan"));
+    CHECK(fs.exists("/data/packages/occupied/keep"));
+    REQUIRE(manager.importPackage(R"({"name":"Occupied","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
+    CHECK(manager.exportPackage("occupied-2").ok);
+}

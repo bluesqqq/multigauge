@@ -161,6 +161,17 @@ bool removeTree(io::FileSystem& fs, const std::string& path) {
     return false;
 }
 
+// Before manifest publication this directory belongs exclusively to this
+// attempt. Cleanup is best effort: its durable marker permits a boot retry.
+struct Installation {
+    io::FileSystem& fs;
+    std::string root;
+    bool committed = false;
+    ~Installation() {
+        if (!committed) try { (void)removeTree(fs, root); } catch (...) {}
+    }
+};
+
 Result readJsonFile(io::FileSystem& fs, const std::string& path) {
     if (!fs.exists(path)) {
         LOG_WARN(TAG, "readJsonFile: missing %s", path.c_str());
@@ -300,6 +311,14 @@ void Manager::rebuildDisplayNames(std::vector<PackageRecord>& cache) {
 
 bool Manager::refreshCacheFromDisk() const {
     LOG_INFO(TAG, "refreshCacheFromDisk: scanning installed manifests");
+    for (const auto& id : readPackageDirectories(fs, paths::packagesRootPath(dataRoot))) {
+        if (!utils::isSafeId(id)) continue;
+        const auto root = paths::packagePath(dataRoot, id);
+        const auto marker = paths::joinPath(root, ".installing");
+        if (!fs.exists(marker)) continue;
+        if (fs.exists(paths::manifestPath(dataRoot, id))) (void)fs.remove(marker);
+        else (void)removeTree(fs, root);
+    }
     cache = readInstalledPackages(fs, dataRoot);
     rebuildDisplayNames(cache);
     cacheReady = true;
@@ -321,7 +340,9 @@ bool Manager::writeLibraryIndexFromCache() const {
         }
         return true;
     }); })) return false;
-    return fs.writeText(paths::libraryPath(dataRoot), document.toString());
+    const auto path = paths::libraryPath(dataRoot);
+    const auto temporary = path + ".tmp";
+    return fs.writeText(temporary, document.toString()) && fs.rename(temporary, path);
 }
 
 bool Manager::listPackages(std::vector<PackageSummary>& out) const {
@@ -408,6 +429,7 @@ Result Manager::getFace(const std::string& packageId, const std::string& faceId)
         return Error("Invalid face id");
     }
 
+    if (!fs.exists(paths::manifestPath(dataRoot, packageId))) return Error("Package not committed");
     const std::string path = paths::facePath(dataRoot, packageId, faceId);
     LOG_INFO(TAG, "getFace: packageId=%s faceId=%s path=%s", packageId.c_str(), faceId.c_str(), path.c_str());
     return readJsonFile(fs, path);
@@ -528,10 +550,13 @@ Result Manager::importPackage(json::Reader input) {
     }
 
     std::vector<std::string> usedPackageIds;
-    usedPackageIds.reserve(cache.size());
-    for (const auto& package : cache) {
-        usedPackageIds.push_back(package.summary.id);
-    }
+    const auto packagesRoot = paths::packagesRootPath(dataRoot);
+    if (fs.exists(packagesRoot) && !fs.listDirectories(packagesRoot, usedPackageIds))
+        return Error("Cannot inspect package storage");
+    std::vector<std::string> occupiedFiles;
+    if (fs.exists(packagesRoot) && !fs.listFiles(packagesRoot, occupiedFiles))
+        return Error("Cannot inspect package storage");
+    usedPackageIds.insert(usedPackageIds.end(), occupiedFiles.begin(), occupiedFiles.end());
 
     const std::string packageId = uniqueSlug(packageName, usedPackageIds);
     LOG_INFO(TAG,
@@ -541,23 +566,27 @@ Result Manager::importPackage(json::Reader input) {
              static_cast<unsigned>(input.member("faces").size()));
 
     const std::string packageRoot = paths::packagePath(dataRoot, packageId);
+    const auto marker = paths::joinPath(packageRoot, ".installing");
+    auto claim = fs.create(marker);
+    if (!claim.file) return Error("Cannot reserve installation storage");
+    Installation installation{fs, packageRoot};
+    const bool markerFlushed = claim.file->flush();
+    const bool markerClosed = claim.file->close();
+    if (!markerFlushed || !markerClosed) return Error("Cannot persist installation marker");
     const json::Reader inputAssets = input.member("assets");
     for (std::size_t index = 0; index < assetMetadata.size(); ++index) {
         std::string_view encoded;
         if (!inputAssets.element(index).member("data").read(encoded)) {
-            removeTree(fs, packageRoot);
             return Error("Invalid embedded asset");
         }
 
         std::vector<uint8_t> decoded;
         if (!io::base64Decode(encoded, decoded)) {
-            removeTree(fs, packageRoot);
             return Error("Invalid embedded asset data");
         }
 
         const std::string path = paths::assetPath(dataRoot, packageId, paths::imagesDir, assetMetadata[index].name);
         if (!fs.writeBytes(path, decoded.data(), decoded.size())) {
-            removeTree(fs, packageRoot);
             return Error("Failed to write embedded asset");
         }
     }
@@ -591,7 +620,6 @@ Result Manager::importPackage(json::Reader input) {
         LOG_DEBUG(TAG, "importPackage: writing face file %s (%u bytes)", faceStoragePath.c_str(), static_cast<unsigned>(faceJson.size()));
         if (!fs.writeText(faceStoragePath, faceJson)) {
             LOG_ERROR(TAG, "importPackage: failed to write face file %s", faceStoragePath.c_str());
-            removeTree(fs, packageRoot);
             return Error("Failed to write face file");
         }
 
@@ -624,9 +652,8 @@ Result Manager::importPackage(json::Reader input) {
         return Error("Failed to create package manifest");
     const std::string manifestJson = manifest.toString();
     LOG_INFO(TAG, "importPackage: writing manifest %s (%u bytes)", paths::manifestPath(dataRoot, packageId).c_str(), static_cast<unsigned>(manifestJson.size()));
-    if (!fs.writeText(paths::manifestPath(dataRoot, packageId), manifestJson)) {
+    if (!fs.writeText(paths::manifestPath(dataRoot, packageId) + ".tmp", manifestJson)) {
         LOG_ERROR(TAG, "importPackage: failed to write manifest");
-        removeTree(fs, packageRoot);
         return Error("Failed to write package manifest");
     }
 
@@ -638,23 +665,26 @@ Result Manager::importPackage(json::Reader input) {
     newRecord.summary.description = packageDescription;
     newRecord.faces = std::move(faceSummaries);
 
-    auto insertIt = std::lower_bound(cache.begin(), cache.end(), packageId, [](const PackageRecord& record, const std::string& id) {
-        return record.summary.id < id;
-    });
-    insertIt = cache.insert(insertIt, std::move(newRecord));
-    rebuildDisplayNames(cache);
-
-    LOG_INFO(TAG, "importPackage: writing library index");
-    if (!writeLibraryIndexFromCache()) {
-        LOG_ERROR(TAG, "importPackage: failed to write library index");
-        cache.erase(insertIt);
-        rebuildDisplayNames(cache);
-        removeTree(fs, packageRoot);
-        return Error("Failed to update library index");
+    // Prepare every allocating result/cache change before the commit point.
+    auto nextCache = cache;
+    const auto insertIt = std::lower_bound(nextCache.begin(), nextCache.end(), packageId,
+        [](const PackageRecord& record, const std::string& id) { return record.summary.id < id; });
+    nextCache.insert(insertIt, std::move(newRecord));
+    rebuildDisplayNames(nextCache);
+    auto success = OkObject();
+    const auto manifestPath = paths::manifestPath(dataRoot, packageId);
+    // Same-directory rename publishes only closed, flushed contents.
+    if (!fs.rename(manifestPath + ".tmp", manifestPath)) return Error("Failed to publish package");
+    installation.committed = true;
+    cache.swap(nextCache);
+    try {
+        (void)fs.remove(marker);
+        if (!writeLibraryIndexFromCache()) LOG_WARN(TAG, "Index update deferred until rebuild");
+    } catch (const std::bad_alloc&) {
+        LOG_WARN(TAG, "Committed package; index update deferred until rebuild");
     }
+    return success;
 
-    LOG_INFO(TAG, "importPackage: done");
-    return OkObject();
 }
 
 Result Manager::exportPackage(const std::string& packageId) const {

@@ -35,9 +35,10 @@ bool mg::io::FileSystem::writeBytes(const std::string& path, const uint8_t* data
     if (!file) return false;
 
     const bool written = file->write(data, length);
+    const bool flushed = file->flush();
     const bool closed = file->close();
 
-    return written && closed;
+    return written && flushed && closed;
 }
 
 

@@ -43,3 +43,32 @@ importing or exporting a gauge package and does not store live sensor readings.
 stores device-local control-slot bindings owned by `mg::control::Manager`. Hosts
 provide the fixed control-slot count at runtime; pin mappings and user-facing port
 labels remain host responsibilities and are not persisted by core.
+
+## Installation publication and recovery
+
+Package mutations must be serialized by the host. An importer chooses an ID
+unused by files or directories, exclusively creates `.installing` in its new
+package directory, then writes and flushes assets, faces, and `manifest.json.tmp`.
+Until `manifest.json.tmp` is renamed to `manifest.json`, neither enumeration nor
+face lookup exposes the attempt. That same-directory rename is the commit point.
+All allocating cache/result preparation precedes publication. Index failure after
+publication does not roll back a committed package: `library.json` is derived,
+replaced via `library.json.tmp`, and rebuilt at startup.
+
+Startup retries deletion of marked directories without a committed manifest.
+A marker beside a published manifest is simply removed. Unmarked directories,
+including legacy packages and unknown data, are never reclaimed automatically.
+Failed cleanup retains its marker for a later startup retry. This protocol does
+not implement transactional package removal or replacement of an existing ID.
+
+`FileSystem::writeBytes` checks write, flush, and close separately. The rename
+contract requires atomic same-directory file replacement; durability depends on
+the backend. The ESP32 adapter uses `fflush`, `fsync`, and `fclose`, then native
+VFS rename. In pinned esp_littlefs 1.22.1 these map to LittleFS file sync and
+`lfs_rename`; the latter commits directory metadata, including move recovery.
+This establishes the intended ordering from the pinned implementation, not a
+claim of tested arbitrary power-cut tolerance. Flash-controller faults remain
+outside the protocol. The Linux host fixture verifies I/O failure handling but
+its POSIX rename alone does not establish power-loss durability: a desktop disk
+adapter additionally needs directory fsync. Emscripten MEMFS provides atomic
+publication within a session, not persistent browser-storage durability.

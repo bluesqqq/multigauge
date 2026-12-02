@@ -70,6 +70,7 @@ public:
     bool failRemove = false;
     bool failFlush = false;
     bool failClose = false;
+    bool failRename = false;
     std::optional<size_t> writeBudget;
     size_t flushCalls = 0;
     size_t closeCalls = 0;
@@ -83,6 +84,7 @@ public:
     }
     bool remove(const std::string& path) override { return !failRemove && (files.erase(path) != 0 || directories.erase(path) != 0); }
     bool rename(const std::string& from, const std::string& to) override {
+        if (failRename) return false;
         const auto it = files.find(from);
         if (it == files.end()) return false;
         files[to] = std::move(it->second);
