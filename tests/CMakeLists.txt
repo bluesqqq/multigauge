@@ -8,6 +8,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_value_ref.cpp
   test_value_view.cpp
   test_value_embed.cpp
+  test_text_layout.cpp
   test_properties.cpp
   test_polymorphic_registry.cpp
   test_colors.cpp
@@ -37,6 +38,15 @@ target_link_libraries(multigauge_core_tests
 add_test(NAME multigauge_core_tests COMMAND multigauge_core_tests)
 
 # Isolated executable: replacement new/delete must not affect the doctest suite.
-add_executable(multigauge_json_allocation_tests test_json_allocation.cpp)
-target_link_libraries(multigauge_json_allocation_tests PRIVATE multigauge)
-add_test(NAME multigauge_json_allocation_tests COMMAND multigauge_json_allocation_tests)
+if(NOT EMSCRIPTEN)
+  # Emscripten consumers choose their own exception-catching mode. This test
+  # injects C++ exceptions and is enforced by the native configurations.
+  add_executable(multigauge_json_allocation_tests test_json_allocation.cpp)
+  target_link_libraries(multigauge_json_allocation_tests PRIVATE multigauge)
+  add_test(NAME multigauge_json_allocation_tests COMMAND multigauge_json_allocation_tests)
+endif()
+
+add_executable(multigauge_render_allocation_tests test_render_allocation.cpp)
+target_link_libraries(multigauge_render_allocation_tests PRIVATE multigauge)
+add_test(NAME multigauge_render_allocation_tests COMMAND multigauge_render_allocation_tests)
+set_tests_properties(multigauge_render_allocation_tests PROPERTIES SKIP_RETURN_CODE 77)

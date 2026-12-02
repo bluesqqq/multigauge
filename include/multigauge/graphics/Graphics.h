@@ -12,6 +12,7 @@
 
 #include <string>
 #include <cstddef>
+#include <vector>
 
 #define MIN_HYPHEN_PREFIX 3 // Prefix must be this number of chars or higher to be hyphenated in text wrap
 
@@ -50,6 +51,13 @@ class Graphics final {
         FontWeight weight = FontWeight::Normal;
         FontSlant slant = FontSlant::Normal;
         float pt = 16.0f;
+
+        // Shared by sequential text-area draws. Keep string capacity across
+        // frames, but grow line storage only for lines actually produced.
+        struct TextWorkspace {
+            std::string scratch, line, candidate, base;
+            std::vector<std::string> lines;
+        } textWorkspace_;
 
 
     public:
