@@ -18,6 +18,7 @@ public:
     using OwnedPart = std::unique_ptr<RadialPart>;
     MG_POLYMORPHIC_REGISTRY(OwnedPart)
     virtual ~RadialPart() = default;
+    virtual bool resourceWork(float, float, std::size_t, std::size_t&) const { return true; }
 
     /// @brief Draws this part with the radial's shared value and geometry.
     virtual void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float,const ::mg::ValueView&, float, float) const = 0;
@@ -62,6 +63,9 @@ class ScalePart final : public RadialPart {
 public:
     void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float, const ::mg::ValueView&, float, float) const override;
     void update(const ::mg::ValueView&) override;
+    bool resourceWork(float lower, float upper, std::size_t limit, std::size_t& work) const override {
+        return ticks_.resourceWork(lower, upper, limit, work);
+    }
 
 private:
     ::mg::gauge::TickList ticks_;
@@ -87,6 +91,10 @@ class Radial final : public Element {
 
 public:
     Radial() : Element(staticTypeId()) {}
+    bool configureResources(const ResourcePolicy& policy, std::size_t& work) override {
+        for (const auto& part : parts_) if (part && !part->resourceWork(value_.minimumBase(), value_.maximumBase(), policy.maxTickWork, work)) return false;
+        return true;
+    }
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
     void update(std::chrono::microseconds) override;
 

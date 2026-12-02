@@ -203,7 +203,7 @@ NodeHandle GaugeFace::createElement(std::string_view typeId) {
 }
 
 NodeHandle GaugeFace::addElement(std::unique_ptr<Element> element) {
-    if (!element) return NodeHandle::invalid();
+    if (!element || nodes_.size() >= policy_.maxElements) return NodeHandle::invalid();
 
     const NodeHandle created = nodes_.emplace(std::move(element));
     appendRoot(created);
@@ -241,6 +241,19 @@ bool GaugeFace::moveElement(NodeHandle element, NodeHandle parent, std::size_t i
 }
 
 bool GaugeFace::insertChild(NodeHandle parent, NodeHandle child, std::size_t index) {
+    std::size_t parentDepth = 0;
+    for (auto current = parent; current.valid(); current = parentOf(current))
+        if (++parentDepth >= policy_.maxTreeDepth) return false;
+    const auto fits = [&](auto&& self, NodeHandle current, std::size_t depth) -> bool {
+        if (depth > policy_.maxTreeDepth) return false;
+        const auto* item = node(current);
+        if (!item) return false;
+        for (auto next = item->firstChild; next.valid(); next = node(next)->nextSibling)
+            if (!self(self, next, depth + 1)) return false;
+        return true;
+    };
+    if (!fits(fits, child, parentDepth + 1)) return false;
+
     Node* parentNode = node(parent);
     Node* childNode = node(child);
     if (!parentNode || !childNode || parent == child || wouldCreateCycle(parent, child))
@@ -319,7 +332,10 @@ bool GaugeFace::load(json::Reader value) {
     }
     layout_ = {};
     backgroundColor_.reset();
-    return loadProperties(value);
+    if (!loadProperties(value)) return false;
+    std::size_t tickWork = 0;
+    for (auto& entry : nodes_) if (!entry.element->configureResources(policy_, tickWork)) return false;
+    return true;
 }
 
 bool GaugeFace::save(json::Writer& writer) const {

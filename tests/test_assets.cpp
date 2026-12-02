@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <multigauge/editor/Editor.h>
+#include <multigauge/gauge/GaugeFace.h>
 #include "MemoryFileSystem.h"
 #include <multigauge/json/Json.h>
 #include <multigauge/runtime/AssetManager.h>
@@ -153,4 +154,15 @@ TEST_CASE("package policy rejects unreadable documents and invalid known propert
     CHECK_FALSE(packages.importPackage("{\"name\":\"P\",\"author\":\"A\",\"description\":\""+text+"\",\"faces\":[{\"name\":\"F\",\"face\":{}}]}").ok);
     CHECK(mg::json::parse(R"({"text":"brackets [] {}","a":[{}]})", 3).valid());
     CHECK_FALSE(mg::json::parse("[[[[]]]]", 3).valid());
+}
+
+TEST_CASE("face policy rejects excessive tree and aggregate tick work") {
+    mg::ResourcePolicy policy;
+    policy.maxElements = 2;
+    policy.maxTreeDepth = 1;
+    mg::gauge::GaugeFace face(policy);
+    auto tree = mg::json::parse(R"({"children":[{"type":"frame","children":[{"type":"text"}]}]})");
+    CHECK_FALSE(face.load(tree.root()));
+    auto ticks = mg::json::parse(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":2147483647}}}]}]})");
+    CHECK_FALSE(face.load(ticks.root()));
 }

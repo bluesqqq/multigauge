@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <limits>
+#include <multigauge/ResourcePolicy.h>
 #include <cmath>
 #include <cstdint>
 #include <multigauge/constants.h>
@@ -29,6 +31,9 @@ class TickList : public ::mg::PropertyObject {
     LengthAlignment align = LengthAlignment::OUTER;
     float offset = 0;
     float displayValue = 0;
+    mutable float checkedLower_ = std::numeric_limits<float>::quiet_NaN();
+    mutable float checkedUpper_ = std::numeric_limits<float>::quiet_NaN();
+    mutable std::size_t workLimit_ = ResourcePolicy{}.maxTickWork;
     float lengthFactor = 2;
     float thicknessFactor = 0;
     float textSizeFactor = 1;
@@ -83,6 +88,38 @@ class TickList : public ::mg::PropertyObject {
 
 
 public:
+    /// Conservative checked cost, including repeated traversal for each level.
+    bool resourceWork(float lower, float upper, std::size_t limit, std::size_t& work) const {
+        if (!std::isfinite(lower) || !std::isfinite(upper) || !(upper > lower) || subs.size() > 32) return false;
+        double roots = 0;
+        if (root.useDivisions) {
+            if (root.divisions <= 0) return false;
+            roots = double(root.divisions) + 1;
+        } else {
+            if (!std::isfinite(root.interval) || !(root.interval > 0)) return false;
+            roots = std::ceil((double(upper) - lower) / root.interval) + 3;
+        }
+        if (!std::isfinite(roots) || roots > double(limit)) return false;
+        std::size_t visits = static_cast<std::size_t>(roots);
+        if (visits > limit - std::min(limit, work)) return false;
+        work += visits;
+        std::size_t pathCost = visits;
+        for (const auto& sub : subs) {
+            if (sub.divisions < 0) return false;
+            const auto factor = sub.divisions == 0 ? std::size_t{0} : std::size_t(sub.divisions) + 1;
+            if (factor && visits > limit / factor) return false;
+            visits *= factor;
+            if (visits > limit - pathCost) return false;
+            pathCost += visits;
+            if (pathCost > limit - work) return false;
+            work += pathCost;
+        }
+        checkedLower_ = lower;
+        checkedUpper_ = upper;
+        workLimit_ = limit;
+        return true;
+    }
+
     /// @brief Draws ticks around a circular value range.
     void drawCircular(
         Graphics& graphics,
@@ -93,6 +130,10 @@ public:
         float startValue,
         float endValue
     ) const {
+        if (startValue != checkedLower_ || endValue != checkedUpper_) {
+            std::size_t work = 0;
+            if (!resourceWork(startValue, endValue, workLimit_, work)) return;
+        }
         const float start = startAngle * (PI / 180.f), end = endAngle * (PI / 180.f);
         const auto drawPosition = [&](std::size_t level, float position) {
             if (!inRange(position, 0.f, 1.f)) return;
