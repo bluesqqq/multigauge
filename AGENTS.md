@@ -32,7 +32,7 @@ From the repository root, configure, build, and run the doctest suite. With a Vi
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target multigauge_core_tests
+cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
