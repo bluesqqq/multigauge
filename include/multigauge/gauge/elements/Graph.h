@@ -37,6 +37,10 @@ private:
     enum class Style { Line, Bars, Dots };
 
     std::vector<TimeValue> valueMemory_;
+    // Active samples occupy a circular range, oldest first. Retain capacity
+    // across updates; grow only when the current time window needs more slots.
+    std::size_t memoryBegin_ = 0;
+    std::size_t memorySize_ = 0;
     std::chrono::microseconds elapsed_{};
     Style style_ = Style::Bars;
 
@@ -48,6 +52,7 @@ private:
         float windowMilliseconds
     ) const;
     float valueAtTime(std::uint64_t time) const;
+    const TimeValue& sampleAt(std::size_t newestFirstIndex) const;
 
     MG_PROPS_PARENT(Element)
     MG_PROPS_BEGIN()
