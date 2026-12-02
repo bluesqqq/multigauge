@@ -21,8 +21,8 @@ std::uint64_t Graph::timeAtX(
     float windowMilliseconds
 ) const {
     const float position = static_cast<float>(x - left) / static_cast<float>(std::max(1, width));
-    const auto offset = static_cast<std::uint64_t>(std::lround(
-        (1.0f - position) * windowMilliseconds
+    const auto offset = static_cast<std::uint64_t>(std::round(
+        (1.0 - double(position)) * windowMilliseconds
     )) + static_cast<std::uint64_t>(std::max(0, bufferMilliseconds_));
     return currentTime > offset ? currentTime - offset : 0;
 }
@@ -99,7 +99,7 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
     if (secondsColor_) {
         g.setPaint(secondsColor_.get());
         const float secondWidth = b.width / seconds_;
-        const long adjusted = static_cast<long>(currentTime) - bufferMilliseconds_;
+        const long adjusted = static_cast<long>(currentTime % 1000) - bufferMilliseconds_ % 1000;
         const float fraction = static_cast<float>(((adjusted % 1000) + 1000) % 1000) / 1000.0f;
         const int currentX = b.getRight() - static_cast<int>(std::lround(fraction * secondWidth));
         const int marks = static_cast<int>(std::min<double>(std::ceil(double(seconds_)) + 2,

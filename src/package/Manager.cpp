@@ -135,7 +135,7 @@ std::string uniqueDisplayName(const std::string& name, const std::vector<std::st
     }
 }
 
-bool removeTree(io::FileSystem& fs, const std::string& path) {
+bool removeTree(io::FileSystem& fs, const std::string& path, bool keepMarkerUntilEmpty = false) {
     if (!fs.exists(path)) {
         return true;
     }
@@ -147,6 +147,7 @@ bool removeTree(io::FileSystem& fs, const std::string& path) {
         return false;
     }
     for (const auto& file : files) {
+        if (keepMarkerUntilEmpty && file == ".installing") continue;
         const auto filePath = paths::joinPath(path, file);
         if (!fs.remove(filePath)) {
             LOG_ERROR(TAG, "removeTree: cannot remove file %s", filePath.c_str());
@@ -157,6 +158,10 @@ bool removeTree(io::FileSystem& fs, const std::string& path) {
         if (!removeTree(fs, paths::joinPath(path, directory))) return false;
     }
 
+    if (keepMarkerUntilEmpty) {
+        const auto marker = paths::joinPath(path, ".installing");
+        if (fs.exists(marker) && !fs.remove(marker)) return false;
+    }
     if (fs.remove(path)) return true;
     LOG_ERROR(TAG, "removeTree: cannot remove directory %s", path.c_str());
     return false;
@@ -167,9 +172,14 @@ bool removeTree(io::FileSystem& fs, const std::string& path) {
 struct Installation {
     io::FileSystem& fs;
     std::string root;
+    std::string manifest;
     bool committed = false;
     ~Installation() {
-        if (!committed) try { (void)removeTree(fs, root); } catch (...) {}
+        if (!committed) try {
+            // A backend can report a late rename error after publication.
+            // Never remove a directory whose commit marker is already visible.
+            if (!fs.exists(manifest)) (void)removeTree(fs, root, true);
+        } catch (...) {}
     }
 };
 
@@ -318,7 +328,7 @@ bool Manager::refreshCacheFromDisk() const {
         const auto marker = paths::joinPath(root, ".installing");
         if (!fs.exists(marker)) continue;
         if (fs.exists(paths::manifestPath(dataRoot, id))) (void)fs.remove(marker);
-        else (void)removeTree(fs, root);
+        else (void)removeTree(fs, root, true);
     }
     cache = readInstalledPackages(fs, dataRoot, policy_);
     rebuildDisplayNames(cache);
@@ -570,7 +580,7 @@ Result Manager::importPackage(json::Reader input) {
     const auto marker = paths::joinPath(packageRoot, ".installing");
     auto claim = fs.create(marker);
     if (!claim.file) return Error("Cannot reserve installation storage");
-    Installation installation{fs, packageRoot};
+    Installation installation{fs, packageRoot, paths::manifestPath(dataRoot, packageId)};
     const bool markerFlushed = claim.file->flush();
     const bool markerClosed = claim.file->close();
     if (!markerFlushed || !markerClosed) return Error("Cannot persist installation marker");
@@ -616,7 +626,7 @@ Result Manager::importPackage(json::Reader input) {
         if (faceJson.size() > policy_.maxDocumentBytes) return Error("Face exceeds installed document byte limit");
         if (!json::parse(faceJson, policy_.maxJsonDepth).valid()) return Error("Face exceeds JSON nesting limit");
         gauge::GaugeFace candidate(policy_);
-        if (!candidate.load(faceDocValue)) return Error("Face has invalid properties or exceeds tree/resource limits");
+        if (!candidate.load(faceDocValue)) return Error(candidate.loadError());
         faceSummaries.push_back(FaceSummary{faceId, faceName});
         LOG_INFO(TAG,
                  "importPackage: face %u id=%s",
@@ -680,7 +690,8 @@ Result Manager::importPackage(json::Reader input) {
     auto success = OkObject();
     const auto manifestPath = paths::manifestPath(dataRoot, packageId);
     // Same-directory rename publishes only closed, flushed contents.
-    if (!fs.rename(manifestPath + ".tmp", manifestPath)) return Error("Failed to publish package");
+    if (!fs.rename(manifestPath + ".tmp", manifestPath) && !fs.exists(manifestPath))
+        return Error("Failed to publish package");
     installation.committed = true;
     cache.swap(nextCache);
     try {

@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <functional>
 
 namespace mg::test {
 class MemoryFileSystem : public io::FileSystem {
@@ -33,6 +34,7 @@ class MemoryFileSystem : public io::FileSystem {
             if (accepted) std::copy_n(data, accepted, bytes_.data() + position_);
             position_ += accepted;
             if (fs_.writeBudget) *fs_.writeBudget -= accepted;
+            if (fs_.checkpoint) fs_.checkpoint();
             return accepted == length;
         }
         bool seek(size_t offset) override {
@@ -47,12 +49,14 @@ class MemoryFileSystem : public io::FileSystem {
         }
         bool flush() override {
             ++fs_.flushCalls;
+            if (fs_.checkpoint) fs_.checkpoint();
             return !closed_ && !fs_.failFlush;
         }
         bool close() override {
             if (closed_) return true;
             closed_ = true;
             ++fs_.closeCalls;
+            if (fs_.checkpoint) fs_.checkpoint();
             return !fs_.failClose;
         }
     private:
@@ -65,12 +69,14 @@ class MemoryFileSystem : public io::FileSystem {
 public:
     std::map<std::string, std::vector<uint8_t>> files;
     std::set<std::string> directories;
+    std::function<void()> checkpoint;
     bool failDirectory = false;
     bool failOpen = false;
     bool failRemove = false;
     bool failFlush = false;
     bool failClose = false;
     bool failRename = false;
+    bool failRenameAfterCommit = false;
     std::optional<size_t> writeBudget;
     size_t flushCalls = 0;
     size_t closeCalls = 0;
@@ -89,11 +95,13 @@ public:
         if (it == files.end()) return false;
         files[to] = std::move(it->second);
         files.erase(it);
-        return true;
+        if (checkpoint) checkpoint();
+        return !failRenameAfterCommit;
     }
     bool makeDirectory(const std::string& path) override {
         if (failDirectory || files.contains(path)) return false;
         directories.insert(path);
+        if (checkpoint) checkpoint();
         return true;
     }
     bool listDirectories(const std::string& path, std::vector<std::string>& out) override { return listEntries(path, out, true); }

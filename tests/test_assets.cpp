@@ -210,3 +210,50 @@ TEST_CASE("navigation releases candidate images and restores the previous face o
     graphics.failAll = false;
     CHECK(navigation.showGauge(id, single));
 }
+
+TEST_CASE("every persisted installation checkpoint reconstructs as absent or fully committed") {
+    const std::string input = R"({"name":"Checkpoint","author":"A","description":"D","faces":[{"name":"One","face":{"children":[]}},{"name":"Two","face":{}}]})";
+    MemoryFileSystem fs;
+    mg::package::Manager manager(fs, "/data");
+    REQUIRE(manager.importPackage(input).ok);
+    std::vector<MemoryFileSystem> images;
+    fs.checkpoint = [&] {
+        images.push_back(fs);
+        images.back().checkpoint = {};
+    };
+    REQUIRE(manager.importPackage(input).ok);
+    fs.checkpoint = {};
+    REQUIRE(images.size() > 8);
+    for (auto& image : images) {
+        const bool published = image.exists("/data/packages/checkpoint-2/manifest.json");
+        mg::package::Manager restarted(image, "/data");
+        restarted.rebuildLibrary();
+        REQUIRE(restarted.exportPackage("checkpoint").ok);
+        CHECK(restarted.exportPackage("checkpoint-2").ok == published);
+        if (published) {
+            auto result = restarted.exportPackage("checkpoint-2");
+            CHECK(result.data.root().member("faces").size() == 2);
+        }
+    }
+}
+
+TEST_CASE("duplicate children and direct property callbacks cannot bypass tree budgets") {
+    mg::ResourcePolicy policy;
+    policy.maxElements = 1;
+    mg::gauge::GaugeFace face(policy);
+    auto duplicate = mg::json::parse(R"({"children":[],"children":[{"type":"text"},{"type":"text"}]})");
+    CHECK_FALSE(face.load(duplicate.root()));
+    auto array = mg::json::parse(R"([{"type":"text"},{"type":"text"}])");
+    CHECK_FALSE(face.setProperty("children", array.root()));
+}
+
+TEST_CASE("a late publication error cannot roll back an already visible manifest") {
+    MemoryFileSystem fs;
+    mg::package::Manager manager(fs, "/data");
+    fs.failRenameAfterCommit = true;
+    REQUIRE(manager.importPackage(R"({"name":"Late","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
+    fs.failRenameAfterCommit = false;
+    mg::package::Manager restarted(fs, "/data");
+    restarted.rebuildLibrary();
+    CHECK(restarted.exportPackage("late").ok);
+}

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <multigauge/gauge/Element.h>
 #include <multigauge/graphics/colors/Color.h>
@@ -18,7 +19,8 @@ public:
     Graph() : Element(staticTypeId()) {}
     bool configureResources(const ResourcePolicy& policy, std::size_t&) override {
         maxSamples_ = policy.maxGraphSamples;
-        return maxSamples_ >= 4 && std::isfinite(seconds_) && seconds_ > 0;
+        return maxSamples_ >= 4 && std::isfinite(seconds_) && seconds_ > 0 &&
+            double(seconds_) <= double(std::numeric_limits<std::int64_t>::max()) / 1000000.0;
     }
     /// Current retained sample count, for diagnostics.
     std::size_t sampleCount() const noexcept { return memorySize_; }

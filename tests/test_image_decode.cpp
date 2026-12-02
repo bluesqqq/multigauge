@@ -112,7 +112,13 @@ TEST_CASE("face image accounting charges repeated references and survives native
         int creates = 0;
         bool fail = false;
         mg::images::Image createNativeImage(const mg::graphics::rgba*, int w, int h) override {
-            if (fail) throw std::bad_alloc{};
+            if (fail) {
+#ifdef __EMSCRIPTEN__
+                return {}; // this build preserves its existing disabled exception-catching mode
+#else
+                throw std::bad_alloc{};
+#endif
+            }
             ++creates;
             return {w,h,new int(1),[](void* p) { delete static_cast<int*>(p); }};
         }

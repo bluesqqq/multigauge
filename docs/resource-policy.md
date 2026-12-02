@@ -31,3 +31,23 @@ layout capacity, task stack and 2 MiB memory profile, not exhaustive measured
 capacity claims. Normal primitive, dynamic-text, radial, graph and saved-face
 workloads remain regression fixtures. Limits reject unsafe definitions with an
 error instead of truncating their JSON or silently dropping elements.
+
+PNG inflate is bounded by checked source scanline bytes, including bit depth and
+Adam7 passes. The pinned inflater can transiently overshoot its output check by
+one decoding operation and reserve geometric capacity; this is not a hard total
+allocator cap. ICC metadata expansion is bounded to at least 64 KiB (or the
+scanline allowance for larger images); text metadata remains unconsumed as before.
+This preserves ordinary profiles while preventing the previous 16 MiB metadata
+allowance from bypassing small-image headroom. Native payload accounting excludes
+sprite stride/metadata and allocator overhead; dynamic availability checks and
+local failure handling remain necessary.
+
+A gauge switch decodes/validates the candidate definition before touching the
+old screen. Context activation then releases the old screen's backend resources,
+prepares the candidate, and restores the old screen's resources on failure.
+The previous tree, Clay arena, text caches and graph history remain owned during
+this operation; two complete sets of images do not. Restoration failure clears
+the screen; the existing context background is the allocation-free fallback.
+Custom Screen subclasses can override prepare/releaseResources; prepare runs
+before old onHide and activation, and must report resource failure. Direct
+onShow calls retain their legacy void signature and cannot report success.

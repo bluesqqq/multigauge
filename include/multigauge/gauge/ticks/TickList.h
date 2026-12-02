@@ -90,7 +90,7 @@ class TickList : public ::mg::PropertyObject {
 public:
     /// Conservative checked cost, including repeated traversal for each level.
     bool resourceWork(float lower, float upper, std::size_t limit, std::size_t& work) const {
-        if (!std::isfinite(lower) || !std::isfinite(upper) || !(upper > lower) || subs.size() > 32) return false;
+        if (!std::isfinite(lower) || !std::isfinite(upper) || !(upper > lower)) return false;
         double roots = 0;
         if (root.useDivisions) {
             if (root.divisions <= 0) return false;

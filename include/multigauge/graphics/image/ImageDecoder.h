@@ -398,7 +398,7 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
     state.decoder.read_text_chunks = 0;
     state.decoder.remember_unknown_chunks = 0;
     // ICC data is not consumed by the renderer; keep ancillary expansion bounded.
-    state.decoder.max_icc_size = scanlines;
+    state.decoder.max_icc_size = std::max(scanlines, size_t{64 * 1024});
     state.info_raw.colortype = LCT_RGBA;
     state.info_raw.bitdepth = 8;
     const unsigned err = lodepng_decode(&decoded, &w, &h, &state, data, size);

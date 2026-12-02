@@ -19,6 +19,24 @@ namespace mg::gauge {
 
 namespace {
 
+bool checkChildren(json::Reader children, const ResourcePolicy& policy, std::size_t depth, std::size_t& count, const char*& error);
+struct TreeCheck { const ResourcePolicy& policy; std::size_t depth; std::size_t& count; const char*& error; };
+bool checkChildMember(void* raw, std::string_view key, json::Reader value) {
+    auto& state = *static_cast<TreeCheck*>(raw);
+    return key != "children" || checkChildren(value, state.policy, state.depth, state.count, state.error);
+}
+bool checkChildren(json::Reader children, const ResourcePolicy& policy, std::size_t depth, std::size_t& count, const char*& error) {
+    if (!children.isArray()) { error = "Element children must be arrays"; return false; }
+    if (children.size() && depth > policy.maxTreeDepth) { error = "Face exceeds target tree depth limit"; return false; }
+    TreeCheck next{policy, depth + 1, count, error};
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        if (++count > policy.maxElements) { error = "Face exceeds target element count / Clay capacity"; return false; }
+        if (!children.element(i).isObject()) { error = "Face elements must be objects"; return false; }
+        if (!children.element(i).forEachMember(checkChildMember, &next)) return false;
+    }
+    return true;
+}
+
 Clay_SizingAxis toClaySize(layout::Size size) {
     switch (size.mode) {
     case layout::SizeMode::Fit:
@@ -314,29 +332,28 @@ NodeHandle GaugeFace::parentOf(NodeHandle nodeHandle) const noexcept {
 }
 
 bool GaugeFace::load(json::Reader value) {
+    loadError_ = "Face must be an object";
     if (!value.isObject()) return false;
     std::size_t count = 0;
-    const auto check = [&](auto&& self, json::Reader children, std::size_t depth) -> bool {
-        if (!children.valid()) return true;
-        if (!children.isArray()) return false;
-        if (children.size() == 0) return true;
-        if (depth > policy_.maxTreeDepth) return false;
-        for (std::size_t i = 0; i < children.size(); ++i) {
-            if (++count > policy_.maxElements || !children.element(i).isObject() ||
-                !self(self, children.element(i).member("children"), depth + 1)) return false;
-        }
-        return true;
-    };
-    if (!check(check, value.member("children"), 1)) return false;
+    TreeCheck check{policy_, 1, count, loadError_};
+    // Inspect every occurrence, including duplicate structural keys, before
+    // property callbacks enter recursive loading.
+    if (!value.forEachMember(checkChildMember, &check)) return false;
 
     while (firstRoot_.valid()) {
         if (!deleteElement(firstRoot_)) return false;
     }
     layout_ = {};
     backgroundColor_.reset();
+    loadError_ = "Face contains an invalid known property or element definition";
     if (!loadProperties(value)) return false;
     std::size_t tickWork = 0;
-    for (auto& entry : nodes_) if (!entry.element->configureResources(policy_, tickWork)) return false;
+    for (auto& entry : nodes_) {
+        loadError_ = entry.element->typeId() == std::string_view("radial") ?
+            "Face exceeds target radial tick work budget" : "Element resource configuration is invalid for target";
+        if (!entry.element->configureResources(policy_, tickWork)) return false;
+    }
+    loadError_ = "";
     return true;
 }
 
@@ -371,7 +388,7 @@ bool GaugeFace::init(std::string_view packageId, ::mg::AssetManager& assetManage
     for (NodeHandle root = firstRoot_; root.valid();) {
         const Node* rootNode = node(root);
         const NodeHandle next = rootNode ? rootNode->nextSibling : NodeHandle::invalid();
-        if (rootNode && !initSubtree(root, packageId, assetManager, context)) result = false;
+        if (rootNode && !initSubtree(root, packageId, assetManager, context)) { result = false; break; }
         root = next;
     }
     if (!result) releaseResources();
@@ -511,6 +528,8 @@ void GaugeFace::unlink(NodeHandle child) {
 
 bool GaugeFace::setChildren(::mg::PropertyObject* object, json::Reader value) {
     auto* face = static_cast<GaugeFace*>(object);
+    std::size_t count = 0;
+    if (!checkChildren(value, face->policy_, 1, count, face->loadError_)) return false;
     while (face->firstRoot_.valid()) {
         if (!face->deleteElement(face->firstRoot_)) return false;
     }

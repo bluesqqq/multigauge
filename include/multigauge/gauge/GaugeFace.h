@@ -161,6 +161,8 @@ public:
     /// @param value JSON object containing face properties and flat recursive children.
     /// @return True when all properties and element payloads decode successfully.
     bool load(json::Reader value);
+    /// Static diagnostic for the last failed load; no allocation is needed.
+    const char* loadError() const noexcept { return loadError_; }
 
     /// @brief Serializes face properties and hierarchy through the property system.
     /// @see docs/schemas/gauge.schema.json for the document shape.
@@ -195,6 +197,7 @@ private:
 
     /// @brief Stores one owned element and its handle-based tree links.
     ResourcePolicy policy_;
+    const char* loadError_ = "Invalid face";
     struct Node {
         std::unique_ptr<Element> element; ///< Exclusively owned type-specific state.
         ::mg::Rect<float> bounds{0.0f, 0.0f, 0.0f, 0.0f}; ///< Latest layout rectangle.
