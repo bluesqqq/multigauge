@@ -29,23 +29,32 @@ struct RootTick : public ::mg::PropertyObject {
         return useDivisions ? 1.0f / static_cast<float>(divisions) : interval / (upper - lower);
     }
 
+    /// Visits normalized root positions in order without allocating storage.
+    template <typename Visitor>
+    void forEachPosition(float lower, float upper, float offset, Visitor&& visit) const {
+        if (!(upper > lower)) return;
+        if (useDivisions) {
+            if (divisions <= 0) return;
+            const float step = 1.f / static_cast<float>(divisions);
+            const float offsetPosition = fmod(mapf(offset, lower, upper, 0.f, 1.f), step);
+            for (std::int64_t i = 0; i < std::int64_t(divisions) + 1; ++i)
+                visit((i * step) + offsetPosition - step);
+        } else {
+            if (!(interval > 0)) return;
+            const float last = ceilDivisible(upper, interval, offset);
+            for (float current = floorDivisible(lower, interval, offset); current <= last;) {
+                visit(mapf(current, lower, upper, 0.f, 1.f));
+                const float next = current + interval;
+                if (!(next > current)) break; // Avoid a non-advancing floating-point loop.
+                current = next;
+            }
+        }
+    }
+
     /// @brief Returns normalized root tick positions for a value range.
     std::vector<float> getPositions(float lower, float upper, float offset) const {
         std::vector<float> positions;
-        if (!(upper > lower)) return positions;
-        if (useDivisions) {
-            if (divisions <= 0) return positions;
-            const float step = 1.f / static_cast<float>(divisions);
-            const float offsetPosition = fmod(mapf(offset, lower, upper, 0.f, 1.f), step);
-            for (int i = 0; i < divisions + 1; ++i)
-                positions.push_back((i * step) + offsetPosition - step);
-        } else {
-            if (interval <= 0) return positions;
-            const float last = ceilDivisible(upper, interval, offset);
-            for (float current = floorDivisible(lower, interval, offset); current <= last;
-                 current += interval)
-                positions.push_back(mapf(current, lower, upper, 0.f, 1.f));
-        }
+        forEachPosition(lower, upper, offset, [&](float position) { positions.push_back(position); });
         return positions;
     }
 

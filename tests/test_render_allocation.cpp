@@ -1,5 +1,6 @@
 #include <multigauge/graphics/Graphics.h>
 #include <multigauge/gauge/elements/primitives/TextElement.h>
+#include <multigauge/gauge/ticks/TickList.h>
 #include "TextGraphicsContext.h"
 #include <cstdlib>
 #include <cstdio>
@@ -31,17 +32,21 @@ int main() {
     mg::gauge::TextElement element;
     const auto definition = mg::json::parse(R"({"text":"Long dynamic RPM {engineRPM} and coolant {engineCoolantTemp}","paint":{"pt":10,"color":"#ffffff"},"hyphens":true})");
     if (!element.loadProperties(definition.root())) return 1;
+    mg::gauge::TickList ticks;
+    const auto tickDefinition = mg::json::parse(R"({"root":{"divisions":12,"paint":{"fill":"#ffffff"}},"subs":[{"divisions":4}]})");
+    if (!ticks.loadProperties(tickDefinition.root())) return 1;
     const auto draw = [&] {
         for (const auto& text : texts) {
             graphics.drawTextArea(text, 0, 0, 100, 80, mg::Anchor::Center, true, true);
             graphics.drawTextArea(text, 0, 0, 200, 20, mg::Anchor::BottomRight, true, false);
         }
         element.draw(graphics, {0,0,100,80});
+        ticks.drawCircular(graphics, {100,100}, 80, 0, 360, 0, 100);
     };
     for (int i = 0; i < 20; ++i) draw();
     tracking = true;
     for (int i = 0; i < 50; ++i) draw();
     tracking = false;
-    std::printf("Steady text-layout allocations: %zu\n", allocations);
+    std::printf("Steady text and radial allocations: %zu\n", allocations);
     return allocations == 0 ? 0 : 1;
 }

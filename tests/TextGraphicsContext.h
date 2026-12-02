@@ -6,11 +6,13 @@ class TextGraphicsContext final : public mg::graphics::GraphicsContext {
 public:
     struct Draw { std::string text; int x, y; };
     std::vector<Draw> draws;
+    struct Line { int x0, y0, x1, y1; float thickness; };
+    std::vector<Line> lines;
     bool record = true;
     TextGraphicsContext() { draws.reserve(64); }
     void clear(mg::graphics::rgba) override {}
     void pixel(int, int, mg::graphics::rgba) override {}
-    void line(int, int, int, int, mg::graphics::rgba, float) override {}
+    void line(int x0, int y0, int x1, int y1, mg::graphics::rgba, float thickness) override { if (record) lines.push_back({x0,y0,x1,y1,thickness}); }
     void rect(int, int, int, int, mg::graphics::rgba) override {}
     void strokeRect(int, int, int, int, mg::graphics::rgba, float) override {}
     void roundRect(int, int, int, int, float, mg::graphics::rgba) override {}
