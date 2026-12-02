@@ -21,6 +21,8 @@
 #include <vector>
 #include <algorithm>
 #include <limits>
+#include <cstdlib>
+#include <memory>
 
 namespace mg::images {
 
@@ -358,13 +360,16 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
         return false;
     }
 
-    std::vector<unsigned char> pngBytes; // RGBA8888 bytes
     unsigned w = 0, h = 0;
     lodepng::State state;
     size_t pxCount = 0;
     if (lodepng_inspect(&w, &h, &state, data, size) != 0 || !checkedImagePixels(w, h, maxPixels, pxCount)) return false;
 
-    const unsigned err = lodepng::decode(pngBytes, w, h, data, size);
+    // Own the C decoder output directly. The C++ wrapper otherwise copies this
+    // entire RGBA buffer into a byte vector before our typed-pixel conversion.
+    unsigned char* decoded = nullptr;
+    const unsigned err = lodepng_decode32(&decoded, &w, &h, data, size);
+    const std::unique_ptr<unsigned char, decltype(&std::free)> pngBytes(decoded, &std::free);
     if (err != 0) {
         LOG_ERROR("PNG", "Decode failed: %s", lodepng_error_text(err));
         return false;
@@ -375,24 +380,16 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
         return false;
     }
 
-    const size_t needBytes = pxCount * 4;
-
-    if (pngBytes.size() < needBytes) {
-        LOG_ERROR("PNG", "Truncated RGBA buffer (have=%u need=%u).",
-                  (unsigned)pngBytes.size(), (unsigned)needBytes);
-        return false;
-    }
-
     out.width  = (int)w;
     out.height = (int)h;
     out.pixels.resize(pxCount);
 
     for (size_t i = 0; i < pxCount; ++i) {
         out.pixels[i] = rgba{
-            (uint8_t)pngBytes[i * 4 + 0],
-            (uint8_t)pngBytes[i * 4 + 1],
-            (uint8_t)pngBytes[i * 4 + 2],
-            (uint8_t)pngBytes[i * 4 + 3]
+            (uint8_t)pngBytes.get()[i * 4 + 0],
+            (uint8_t)pngBytes.get()[i * 4 + 1],
+            (uint8_t)pngBytes.get()[i * 4 + 2],
+            (uint8_t)pngBytes.get()[i * 4 + 3]
         };
     }
 
