@@ -93,3 +93,9 @@ final record with a valid CRC and duration supplies the actual duration. In its
 absence, the last valid sample time is the end of the recoverable timeline.
 Recovery reads the original bytes in place. A valid block can only be recovered
 if its bytes reached the medium.
+
+The portable paged decoder is `mg::readSavedSamples` in
+`multigauge/runtime/SavedRecordingReader.h`. It borrows an open `io::File`
+positioned at the beginning and a caller-owned fixed block buffer. Page metadata
+and samples are owned by the output; allocation failures propagate. The wire
+format and recoverable-prefix behavior are unchanged.
