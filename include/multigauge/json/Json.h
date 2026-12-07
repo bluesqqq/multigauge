@@ -8,3 +8,5 @@
 #include <multigauge/json/ReaderBackend.h>
 #include <multigauge/json/Writer.h>
 #include <multigauge/json/WriterBackend.h>
+
+#include <multigauge/json/Encode.h>

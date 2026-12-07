@@ -6,8 +6,9 @@
 #include <multigauge/gauge/elements/Graph.h>
 #include "MemoryFileSystem.h"
 
-namespace { int remaining = -1; bool cFailure = false; }
+namespace { int remaining = -1; bool cFailure = false; bool failLargePayload = false; }
 void* operator new(std::size_t n) {
+    if (failLargePayload && n >= 4096) throw std::bad_alloc{};
     if (!cFailure && remaining >= 0 && remaining-- == 0) throw std::bad_alloc{};
     if (auto* p = std::malloc(n ? n : 1)) return p;
     throw std::bad_alloc{};
@@ -21,10 +22,12 @@ void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
 extern "C" void* __real_malloc(std::size_t);
 extern "C" void* __real_realloc(void*, std::size_t);
 extern "C" void* __wrap_malloc(std::size_t n) {
+    if (failLargePayload && n >= 4096) return nullptr;
     if (cFailure && remaining >= 0 && remaining-- == 0) return nullptr;
     return __real_malloc(n);
 }
 extern "C" void* __wrap_realloc(void* p, std::size_t n) {
+    if (failLargePayload && n >= 4096) return nullptr;
     if (cFailure && remaining >= 0 && remaining-- == 0) return nullptr;
     return __real_realloc(p, n);
 }
@@ -78,5 +81,15 @@ int main() {
     graph.update(std::chrono::milliseconds(1)); // growth failure compacts existing history
     remaining = -1;
     if (graph.sampleCount() > 8 || graph.sampleCount() < 2) return 7;
+
+    const std::string oversized = "{\"name\":\"Large\",\"author\":\"A\",\"description\":\"\",\"faces\":[{\"name\":\"F\",\"face\":{\"children\":[{\"type\":\"text\",\"text\":\"" + std::string(270*1024,'x') + "\"}]}}]}";
+    auto oversizedDoc = mg::json::parse(oversized);
+    mg::test::MemoryFileSystem boundedFs;
+    mg::package::Manager bounded(boundedFs,"/data");
+    failLargePayload = true;
+    auto rejected = bounded.importPackage(oversizedDoc.root());
+    failLargePayload = false;
+    if (rejected.ok || rejected.error != "Face exceeds installed document byte limit" || !boundedFs.files.empty()) return 8;
+    if (!bounded.importPackage(package).ok) return 9;
     return 0;
 }

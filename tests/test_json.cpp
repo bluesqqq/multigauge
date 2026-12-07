@@ -64,3 +64,18 @@ TEST_CASE("JSON parser handles larger nested documents") {
     CHECK(root.member("faces").size() == 96);
     CHECK(root.member("faces").element(95).member("face").member("layers").size() == 2);
 }
+
+TEST_CASE("bounded encoding preserves compact bytes and rejection leaves output unchanged") {
+    const auto doc = mg::json::parse(R"({"a":[true,null,-1,1.25,18446744073709551615],"s":"escape\n\t","unknown":{"x":2}})");
+    REQUIRE(doc.valid());
+    const auto expected = doc.toString();
+    std::size_t size = 0;
+    REQUIRE(mg::json::measure(doc.root(),size,expected.size(),10) == mg::json::EncodeStatus::Ok);
+    CHECK(size == expected.size());
+    std::string output = "unchanged";
+    CHECK(mg::json::encode(doc.root(),output,expected.size()-1,10) == mg::json::EncodeStatus::TooLarge);
+    CHECK(output == "unchanged");
+    CHECK(mg::json::encode(doc.root(),output,expected.size(),1) == mg::json::EncodeStatus::TooDeep);
+    REQUIRE(mg::json::encode(doc.root(),output,expected.size(),10) == mg::json::EncodeStatus::Ok);
+    CHECK(output == expected);
+}

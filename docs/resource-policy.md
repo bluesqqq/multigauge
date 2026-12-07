@@ -56,3 +56,12 @@ The 2,048 embedded tick allowance follows the Waveshare hardware sweep: 35.8 ms
 median at 2,048 visits, 59.7 ms at 4,096, and 107.6 ms at 8,192. This is a
 responsiveness bound, not a 60 FPS promise. Portable defaults and host overrides
 remain configurable; higher production-board limits require measurements.
+
+Package admission counts compact encoded face bytes and nesting directly from
+the parsed reader before asset decoding or filesystem staging. The counter uses
+the same JSON writer escaping/numeric rules as serialization, with bounded
+traversal workspace and no output payload. Face output is then written into one
+exact-reserved string, avoiding a copied face DOM, a growing C string buffer and
+a second parse. Manifest encoding uses the same bounded path. Unknown fields
+remain preserved. This bounds installed document payloads, not total parser/heap
+usage for arbitrary packages.
