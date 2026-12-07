@@ -1,5 +1,6 @@
 #include <multigauge/gauge/GaugeFace.h>
 #include <multigauge/graphics/Graphics.h>
+#include <multigauge/runtime/AssetManager.h>
 
 #define CLAY_IMPLEMENTATION
 #include <clay.h>
@@ -17,6 +18,24 @@
 namespace mg::gauge {
 
 namespace {
+
+bool checkChildren(json::Reader children, const ResourcePolicy& policy, std::size_t depth, std::size_t& count, const char*& error);
+struct TreeCheck { const ResourcePolicy& policy; std::size_t depth; std::size_t& count; const char*& error; };
+bool checkChildMember(void* raw, std::string_view key, json::Reader value) {
+    auto& state = *static_cast<TreeCheck*>(raw);
+    return key != "children" || checkChildren(value, state.policy, state.depth, state.count, state.error);
+}
+bool checkChildren(json::Reader children, const ResourcePolicy& policy, std::size_t depth, std::size_t& count, const char*& error) {
+    if (!children.isArray()) { error = "Element children must be arrays"; return false; }
+    if (children.size() && depth > policy.maxTreeDepth) { error = "Face exceeds target tree depth limit"; return false; }
+    TreeCheck next{policy, depth + 1, count, error};
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        if (++count > policy.maxElements) { error = "Face exceeds target element count / Clay capacity"; return false; }
+        if (!children.element(i).isObject()) { error = "Face elements must be objects"; return false; }
+        if (!children.element(i).forEachMember(checkChildMember, &next)) return false;
+    }
+    return true;
+}
 
 Clay_SizingAxis toClaySize(layout::Size size) {
     switch (size.mode) {
@@ -168,8 +187,8 @@ std::uint32_t nextNodeGeneration() noexcept {
 
 } // namespace
 
-GaugeFace::GaugeFace() : nodes_(nextNodeGeneration()) {
-    constexpr std::size_t maxElements = MG_GAUGE_MAX_LAYOUT_ELEMENTS;
+GaugeFace::GaugeFace(ResourcePolicy policy) : policy_(policy), nodes_(nextNodeGeneration()) {
+    const std::size_t maxElements = policy_.maxElements;
     const std::size_t requestedElements = maxElements;
     const std::size_t cappedElements =
         std::min<std::size_t>(
@@ -202,7 +221,7 @@ NodeHandle GaugeFace::createElement(std::string_view typeId) {
 }
 
 NodeHandle GaugeFace::addElement(std::unique_ptr<Element> element) {
-    if (!element) return NodeHandle::invalid();
+    if (!element || nodes_.size() >= policy_.maxElements) return NodeHandle::invalid();
 
     const NodeHandle created = nodes_.emplace(std::move(element));
     appendRoot(created);
@@ -240,6 +259,19 @@ bool GaugeFace::moveElement(NodeHandle element, NodeHandle parent, std::size_t i
 }
 
 bool GaugeFace::insertChild(NodeHandle parent, NodeHandle child, std::size_t index) {
+    std::size_t parentDepth = 0;
+    for (auto current = parent; current.valid(); current = parentOf(current))
+        if (++parentDepth >= policy_.maxTreeDepth) return false;
+    const auto fits = [&](auto&& self, NodeHandle current, std::size_t depth) -> bool {
+        if (depth > policy_.maxTreeDepth) return false;
+        const auto* item = node(current);
+        if (!item) return false;
+        for (auto next = item->firstChild; next.valid(); next = node(next)->nextSibling)
+            if (!self(self, next, depth + 1)) return false;
+        return true;
+    };
+    if (!fits(fits, child, parentDepth + 1)) return false;
+
     Node* parentNode = node(parent);
     Node* childNode = node(child);
     if (!parentNode || !childNode || parent == child || wouldCreateCycle(parent, child))
@@ -300,14 +332,29 @@ NodeHandle GaugeFace::parentOf(NodeHandle nodeHandle) const noexcept {
 }
 
 bool GaugeFace::load(json::Reader value) {
+    loadError_ = "Face must be an object";
     if (!value.isObject()) return false;
+    std::size_t count = 0;
+    TreeCheck check{policy_, 1, count, loadError_};
+    // Inspect every occurrence, including duplicate structural keys, before
+    // property callbacks enter recursive loading.
+    if (!value.forEachMember(checkChildMember, &check)) return false;
 
     while (firstRoot_.valid()) {
         if (!deleteElement(firstRoot_)) return false;
     }
     layout_ = {};
     backgroundColor_.reset();
-    return loadProperties(value);
+    loadError_ = "Face contains an invalid known property or element definition";
+    if (!loadProperties(value)) return false;
+    std::size_t tickWork = 0;
+    for (auto& entry : nodes_) {
+        loadError_ = entry.element->typeId() == std::string_view("radial") ?
+            "Face exceeds target radial tick work budget" : "Element resource configuration is invalid for target";
+        if (!entry.element->configureResources(policy_, tickWork)) return false;
+    }
+    loadError_ = "";
+    return true;
 }
 
 bool GaugeFace::save(json::Writer& writer) const {
@@ -330,14 +377,21 @@ void GaugeFace::update(std::chrono::microseconds delta) {
     }
 }
 
+void GaugeFace::releaseResources() noexcept {
+    for (auto& entry : nodes_) entry.element->releaseResources();
+}
+
 bool GaugeFace::init(std::string_view packageId, ::mg::AssetManager& assetManager, ::mg::graphics::GraphicsContext& context) {
+    releaseResources();
+    assetManager.beginFace(policy_);
     bool result = true;
     for (NodeHandle root = firstRoot_; root.valid();) {
         const Node* rootNode = node(root);
         const NodeHandle next = rootNode ? rootNode->nextSibling : NodeHandle::invalid();
-        if (rootNode && !initSubtree(root, packageId, assetManager, context)) result = false;
+        if (rootNode && !initSubtree(root, packageId, assetManager, context)) { result = false; break; }
         root = next;
     }
+    if (!result) releaseResources();
     return result;
 }
 
@@ -474,6 +528,8 @@ void GaugeFace::unlink(NodeHandle child) {
 
 bool GaugeFace::setChildren(::mg::PropertyObject* object, json::Reader value) {
     auto* face = static_cast<GaugeFace*>(object);
+    std::size_t count = 0;
+    if (!checkChildren(value, face->policy_, 1, count, face->loadError_)) return false;
     while (face->firstRoot_.valid()) {
         if (!face->deleteElement(face->firstRoot_)) return false;
     }

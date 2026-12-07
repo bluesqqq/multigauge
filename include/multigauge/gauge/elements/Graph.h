@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <cstdint>
 #include <multigauge/gauge/Element.h>
 #include <multigauge/graphics/colors/Color.h>
@@ -15,6 +17,13 @@ class Graph final : public Element {
 public:
     /// @brief Creates a graph element.
     Graph() : Element(staticTypeId()) {}
+    bool configureResources(const ResourcePolicy& policy, std::size_t&) override {
+        maxSamples_ = policy.maxGraphSamples;
+        return maxSamples_ >= 4 && std::isfinite(seconds_) && seconds_ > 0 &&
+            double(seconds_) <= double(std::numeric_limits<std::int64_t>::max()) / 1000000.0;
+    }
+    /// Current retained sample count, for diagnostics.
+    std::size_t sampleCount() const noexcept { return memorySize_; }
 
     /// @brief Draws the graph in its layout bounds.
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
@@ -39,6 +48,8 @@ private:
     std::vector<TimeValue> valueMemory_;
     // Active samples occupy a circular range, oldest first. Retain capacity
     // across updates; grow only when the current time window needs more slots.
+    std::size_t maxSamples_ = ResourcePolicy{}.maxGraphSamples;
+    void compactHistory() noexcept;
     std::size_t memoryBegin_ = 0;
     std::size_t memorySize_ = 0;
     std::chrono::microseconds elapsed_{};

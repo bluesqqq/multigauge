@@ -1,5 +1,6 @@
 #pragma once
 
+#include <multigauge/ResourcePolicy.h>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -102,6 +103,12 @@ public:
 
     /// @brief Destroys this type-specific element state.
     virtual ~Element() = default;
+
+    /// Validates/configures resource-dependent state before update/draw.
+    /// tickWork is shared by all elements of the containing face.
+    /// Releases expensive backend resources while keeping definition/state.
+    virtual void releaseResources() noexcept {}
+    virtual bool configureResources(const ResourcePolicy&, std::size_t& tickWork) { (void)tickWork; return true; }
 
     //----------[ LIFECYCLE ]----------//
 

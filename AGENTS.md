@@ -16,7 +16,11 @@ This repository is the portable multigauge core library.
 
 - `MG_PROP` keys and `MG_TYPE_ID` strings are serialized and editor-facing. Keep element/color registries, property codecs/metadata, `docs/schemas/gauge.schema.json`, examples, and JS editor widgets consistent.
 - Built-in IDs in `src/value/Value.cpp`, unit-type lookup names and unit ordering in `src/value/UnitType.cpp`, and `ValueRef` string encoding are compatibility-sensitive.
-- Use RapidJSON through the existing codecs/helpers and check decode failures. Do not silently rename or discard serialized fields.
+- Use RapidJSON through the existing codecs/helpers and check decode failures. Keep its checked pool, parser-stack and serialization allocators aligned; allocating callbacks must not escape `noexcept` boundaries. Do not silently rename or discard serialized fields.
+
+Runtime admission and target limits are owned by [resource-policy.md](docs/resource-policy.md).
+Keep package admission, installed readers, Clay capacity, and navigation on the
+same policy. The publication/recovery contract is in [storage.md](docs/storage.md).
 
 ## Repository Layout
 

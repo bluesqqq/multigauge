@@ -1,6 +1,7 @@
 #pragma once
 
 #include <multigauge/io/FileSystem.h>
+#include <multigauge/ResourcePolicy.h>
 #include <multigauge/json/Json.h>
 
 namespace mg::json {
@@ -8,10 +9,10 @@ namespace mg::json {
 /// Bounded default for settings, sensor/control configuration, manifests, and faces.
 inline constexpr size_t DefaultJsonFileLimit = 256 * 1024;
 
-inline bool readJsonFile(::mg::io::FileSystem& fs, const std::string& path, Document& out, size_t maxBytes = DefaultJsonFileLimit) {
+inline bool readJsonFile(::mg::io::FileSystem& fs, const std::string& path, Document& out, size_t maxBytes = DefaultJsonFileLimit, size_t maxDepth = ResourcePolicy{}.maxJsonDepth) {
     std::string text;
     if (!fs.readText(path, text, maxBytes)) return false;
-    out = parse(text);
+    out = parse(text, maxDepth);
     return out.valid();
 }
 

@@ -91,3 +91,17 @@ TEST_CASE("Graph drawing matches independent newest-first interpolation with dup
     (void)mg::ValueRegistry::set(rpm, previous);
     if (!available) (void)mg::ValueRegistry::invalidate(rpm);
 }
+
+TEST_CASE("graph bounds zero-delta and dense long-window history") {
+    mg::gauge::Graph graph;
+    auto definition = mg::json::parse(R"({"seconds":3600,"value":"engineRPM"})");
+    REQUIRE(graph.loadProperties(definition.root()));
+    mg::ResourcePolicy policy;
+    policy.maxGraphSamples = 32;
+    std::size_t work = 0;
+    REQUIRE(graph.configureResources(policy, work));
+    for (int i = 0; i < 100000; ++i) graph.update(std::chrono::microseconds{});
+    CHECK(graph.sampleCount() <= 2);
+    for (int i = 0; i < 10000; ++i) graph.update(std::chrono::milliseconds(1));
+    CHECK(graph.sampleCount() <= 32);
+}

@@ -2,7 +2,7 @@
 #include <multigauge/graphics/GraphicsContext.h>
 #include <cstring>
 #include <vector>
-class TextGraphicsContext final : public mg::graphics::GraphicsContext {
+class TextGraphicsContext : public mg::graphics::GraphicsContext {
 public:
     struct Draw { std::string text; int x, y; };
     std::vector<Draw> draws;

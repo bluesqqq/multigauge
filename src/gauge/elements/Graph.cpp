@@ -21,8 +21,8 @@ std::uint64_t Graph::timeAtX(
     float windowMilliseconds
 ) const {
     const float position = static_cast<float>(x - left) / static_cast<float>(std::max(1, width));
-    const auto offset = static_cast<std::uint64_t>(std::lround(
-        (1.0f - position) * windowMilliseconds
+    const auto offset = static_cast<std::uint64_t>(std::round(
+        (1.0 - double(position)) * windowMilliseconds
     )) + static_cast<std::uint64_t>(std::max(0, bufferMilliseconds_));
     return currentTime > offset ? currentTime - offset : 0;
 }
@@ -99,10 +99,12 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
     if (secondsColor_) {
         g.setPaint(secondsColor_.get());
         const float secondWidth = b.width / seconds_;
-        const long adjusted = static_cast<long>(currentTime) - bufferMilliseconds_;
+        const long adjusted = static_cast<long>(currentTime % 1000) - bufferMilliseconds_ % 1000;
         const float fraction = static_cast<float>(((adjusted % 1000) + 1000) % 1000) / 1000.0f;
         const int currentX = b.getRight() - static_cast<int>(std::lround(fraction * secondWidth));
-        for (int index = 0; index < static_cast<int>(std::ceil(seconds_)) + 2; ++index) {
+        const int marks = static_cast<int>(std::min<double>(std::ceil(double(seconds_)) + 2,
+            std::max(0, b.width) + 2.0));
+        for (int index = 0; index < marks; ++index) {
             const int x = currentX - static_cast<int>(std::lround(index * secondWidth));
             if (x < b.getLeft()) break;
             g.drawLine(x, b.getBottom(), x, b.getBottom() + 3);
@@ -115,22 +117,48 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
     }
 }
 
+void Graph::compactHistory() noexcept {
+    if (memorySize_ < 3) return;
+    const auto write = [&](std::size_t index, TimeValue value) {
+        auto slot = memoryBegin_ + index;
+        if (slot >= valueMemory_.size()) slot -= valueMemory_.size();
+        valueMemory_[slot] = value;
+    };
+    // Keep both endpoints of the requested window, thin only interior samples.
+    std::size_t kept = 1;
+    for (std::size_t read = 2; read + 1 < memorySize_; read += 2)
+        write(kept++, sampleAt(memorySize_ - 1 - read));
+    const auto newest = sampleAt(0);
+    write(kept++, newest);
+    memorySize_ = kept;
+}
+
 void Graph::update(std::chrono::microseconds delta) {
     elapsed_ += delta;
     const auto currentTime = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_).count()
     );
+    if (memorySize_ >= 2 && sampleAt(0).time == currentTime && sampleAt(1).time == currentTime) {
+        auto newest = memoryBegin_ + memorySize_ - 1;
+        if (newest >= valueMemory_.size()) newest -= valueMemory_.size();
+        valueMemory_[newest].value = value_.valueBase();
+        return;
+    }
     if (memorySize_ == valueMemory_.size()) {
         const auto oldCapacity = valueMemory_.size();
-        if (oldCapacity == valueMemory_.max_size()) throw std::length_error("Graph history is too large");
-        const auto newCapacity = oldCapacity == 0 ? std::size_t{8} :
-            oldCapacity + std::min(oldCapacity, valueMemory_.max_size() - oldCapacity);
-        std::vector<TimeValue> expanded(newCapacity);
-        for (std::size_t index = 0; index < memorySize_; ++index) {
-            expanded[index] = sampleAt(memorySize_ - 1 - index);
-        }
-        valueMemory_.swap(expanded);
-        memoryBegin_ = 0;
+        if (oldCapacity < maxSamples_) {
+            const auto newCapacity = std::min(maxSamples_, oldCapacity == 0 ? std::size_t{8} : oldCapacity * 2);
+            try {
+                std::vector<TimeValue> expanded(newCapacity);
+                for (std::size_t index = 0; index < memorySize_; ++index)
+                    expanded[index] = sampleAt(memorySize_ - 1 - index);
+                valueMemory_.swap(expanded);
+                memoryBegin_ = 0;
+            } catch (const std::bad_alloc&) {
+                compactHistory();
+                if (memorySize_ == valueMemory_.size()) return;
+            }
+        } else compactHistory();
     }
     auto next = memoryBegin_ + memorySize_;
     if (next >= valueMemory_.size()) next -= valueMemory_.size();

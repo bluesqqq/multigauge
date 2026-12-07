@@ -73,17 +73,19 @@ std::size_t size(const void* raw) noexcept {
 }
 
 bool forEachMember(const void* raw, Reader::MemberVisitor visitor, void* context) noexcept {
+    try {
     const auto& value = *static_cast<const RapidValue*>(raw);
-    if (!value.IsObject() || !visitor) return false;
-    for (auto it = value.MemberBegin(); it != value.MemberEnd(); ++it) {
-        if (!visitor(context, std::string_view(it->name.GetString(), it->name.GetStringLength()), Reader(readerBackend, &it->value))) {
-            return false;
+        if (!value.IsObject() || !visitor) return false;
+        for (auto it = value.MemberBegin(); it != value.MemberEnd(); ++it) {
+            if (!visitor(context, std::string_view(it->name.GetString(), it->name.GetStringLength()), Reader(readerBackend, &it->value))) {
+                return false;
+            }
         }
-    }
-    return true;
+        return true;
+    } catch (const std::bad_alloc&) { return false; }
 }
 
-bool DomWriter::append(RapidValue value, RapidValue** inserted) noexcept {
+bool DomWriter::append(RapidValue value, RapidValue** inserted) {
     auto& allocator = document.GetAllocator();
     if (frames.empty()) {
         if (hasRoot) return false;
@@ -105,46 +107,82 @@ bool DomWriter::append(RapidValue value, RapidValue** inserted) noexcept {
     return true;
 }
 
-bool writeNull(void* raw) noexcept { return static_cast<DomWriter*>(raw)->append(RapidValue(::rapidjson::kNullType)); }
-bool writeBool(void* raw, bool value) noexcept { return static_cast<DomWriter*>(raw)->append(RapidValue(value)); }
-bool writeInt64(void* raw, std::int64_t value) noexcept { return static_cast<DomWriter*>(raw)->append(RapidValue(value)); }
-bool writeUint64(void* raw, std::uint64_t value) noexcept { return static_cast<DomWriter*>(raw)->append(RapidValue(value)); }
-bool writeDouble(void* raw, double value) noexcept { return static_cast<DomWriter*>(raw)->append(RapidValue(value)); }
+namespace {
+template <typename Fn>
+bool attempt(void* raw, Fn&& fn) noexcept {
+    auto& writer = *static_cast<DomWriter*>(raw);
+    if (writer.failed) return false;
+    try { return fn(writer); }
+    catch (const std::bad_alloc&) { writer.failed = true; return false; }
+}
+} // namespace
+
+bool writeNull(void* raw) noexcept {
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(::rapidjson::kNullType));
+    });
+}
+bool writeBool(void* raw, bool value) noexcept {
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(value));
+    });
+}
+bool writeInt64(void* raw, std::int64_t value) noexcept {
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(value));
+    });
+}
+bool writeUint64(void* raw, std::uint64_t value) noexcept {
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(value));
+    });
+}
+bool writeDouble(void* raw, double value) noexcept {
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(value));
+    });
+}
 bool writeString(void* raw, std::string_view value) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    return writer->append(RapidValue(value.data(), static_cast<::rapidjson::SizeType>(value.size()), writer->document.GetAllocator()));
+    return attempt(raw, [&](DomWriter& writer) {
+        return writer.append(RapidValue(value.data(), static_cast<::rapidjson::SizeType>(value.size()), writer.document.GetAllocator()));
+    });
 }
 bool beginObject(void* raw) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    RapidValue* value = nullptr;
-    if (!writer->append(RapidValue(::rapidjson::kObjectType), &value)) return false;
-    writer->frames.push_back({value, true, {}});
-    return true;
+    return attempt(raw, [&](DomWriter& writer) {
+        RapidValue* value = nullptr;
+        if (!writer.append(RapidValue(::rapidjson::kObjectType), &value)) return false;
+        writer.frames.push_back({value, true, {}});
+        return true;
+    });
 }
 bool writeKey(void* raw, std::string_view key) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    if (writer->frames.empty() || !writer->frames.back().object || !writer->frames.back().key.empty()) return false;
-    writer->frames.back().key.assign(key);
-    return true;
+    return attempt(raw, [&](DomWriter& writer) {
+        if (writer.frames.empty() || !writer.frames.back().object || !writer.frames.back().key.empty()) return false;
+        writer.frames.back().key.assign(key);
+        return true;
+    });
 }
 bool endObject(void* raw) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    if (writer->frames.empty() || !writer->frames.back().object || !writer->frames.back().key.empty()) return false;
-    writer->frames.pop_back();
-    return true;
+    return attempt(raw, [&](DomWriter& writer) {
+        if (writer.frames.empty() || !writer.frames.back().object || !writer.frames.back().key.empty()) return false;
+        writer.frames.pop_back();
+        return true;
+    });
 }
 bool beginArray(void* raw) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    RapidValue* value = nullptr;
-    if (!writer->append(RapidValue(::rapidjson::kArrayType), &value)) return false;
-    writer->frames.push_back({value, false, {}});
-    return true;
+    return attempt(raw, [&](DomWriter& writer) {
+        RapidValue* value = nullptr;
+        if (!writer.append(RapidValue(::rapidjson::kArrayType), &value)) return false;
+        writer.frames.push_back({value, false, {}});
+        return true;
+    });
 }
 bool endArray(void* raw) noexcept {
-    auto* writer = static_cast<DomWriter*>(raw);
-    if (writer->frames.empty() || writer->frames.back().object) return false;
-    writer->frames.pop_back();
-    return true;
+    return attempt(raw, [&](DomWriter& writer) {
+        if (writer.frames.empty() || writer.frames.back().object) return false;
+        writer.frames.pop_back();
+        return true;
+    });
 }
 
 const ::mg::json::ReaderBackend readerBackend{
@@ -186,13 +224,16 @@ Writer writer(void* raw) noexcept {
     auto& state = static_cast<Storage*>(raw)->writer;
     state.frames.clear();
     state.hasRoot = false;
+    state.failed = false;
     state.document.SetNull();
     return Writer(writerBackend, &state);
 }
 
 std::string toString(const void* raw) {
-    ::rapidjson::StringBuffer buffer;
-    ::rapidjson::Writer<::rapidjson::StringBuffer> writer(buffer);
+    if (static_cast<const Storage*>(raw)->writer.failed) throw std::bad_alloc{};
+    using Buffer = ::rapidjson::GenericStringBuffer<::rapidjson::UTF8<>, CheckedAllocator>;
+    Buffer buffer;
+    ::rapidjson::Writer<Buffer, ::rapidjson::UTF8<>, ::rapidjson::UTF8<>, CheckedAllocator> writer(buffer);
     static_cast<const Storage*>(raw)->document.Accept(writer);
     return buffer.GetString();
 }

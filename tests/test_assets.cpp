@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include <multigauge/editor/Editor.h>
+#include <multigauge/editor/Manager.h>
+#include <multigauge/gauge/GaugeFace.h>
 #include "MemoryFileSystem.h"
 #include <multigauge/json/Json.h>
 #include <multigauge/runtime/AssetManager.h>
@@ -104,4 +106,154 @@ TEST_CASE("asset manager resolves assets from an explicit package id") {
     CHECK(fs.files.contains("/assets/images/preview.png"));
     REQUIRE(assets.removeAsset("package", "logo.png"));
     CHECK_FALSE(fs.files.contains("/data/packages/package/assets/images/logo.png"));
+}
+
+TEST_CASE("package installation rollback preserves committed data and retries abandoned staging") {
+    const std::string input = R"({"name":"Safe","author":"A","description":"D","faces":[{"name":"Face","face":{}}]})";
+    for (int fault = 0; fault < 5; ++fault) {
+        MemoryFileSystem fs;
+        mg::package::Manager manager(fs, "/data");
+        REQUIRE(manager.importPackage(input).ok);
+        const auto original = fs.files;
+        if (fault == 0) fs.writeBudget = 1;
+        if (fault == 1) fs.failFlush = true;
+        if (fault == 2) fs.failClose = true;
+        if (fault == 3) fs.failRename = true;
+        if (fault == 4) { fs.writeBudget = 1; fs.failRemove = true; }
+        CHECK_FALSE(manager.importPackage(input).ok);
+        fs.writeBudget.reset(); fs.failFlush = fs.failClose = fs.failRename = fs.failRemove = false;
+        mg::package::Manager reboot(fs, "/data");
+        reboot.rebuildLibrary();
+        CHECK(reboot.exportPackage("safe").ok);
+        for (const auto& [path, bytes] : original) {
+            if (path != "/data/library.json") CHECK(fs.files.at(path) == bytes);
+        }
+        REQUIRE(reboot.importPackage(input).ok);
+        CHECK(reboot.exportPackage("safe-2").ok);
+    }
+}
+TEST_CASE("startup removes only marked uncommitted installs and reserves all occupied identifiers") {
+    MemoryFileSystem fs;
+    REQUIRE(fs.writeText("/data/packages/orphan/.installing", ""));
+    REQUIRE(fs.writeText("/data/packages/orphan/faces/face.json", "{}"));
+    REQUIRE(fs.writeText("/data/packages/occupied/keep", "legacy data"));
+    mg::package::Manager manager(fs, "/data");
+    manager.rebuildLibrary();
+    CHECK_FALSE(fs.exists("/data/packages/orphan"));
+    CHECK(fs.exists("/data/packages/occupied/keep"));
+    REQUIRE(manager.importPackage(R"({"name":"Occupied","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
+    CHECK(manager.exportPackage("occupied-2").ok);
+}
+
+TEST_CASE("package policy rejects unreadable documents and invalid known properties") {
+    MemoryFileSystem fs;
+    mg::ResourcePolicy policy;
+    policy.maxDocumentBytes = 128;
+    mg::package::Manager packages(fs, "/data", policy);
+    CHECK_FALSE(packages.importPackage(R"({"name":"P","author":"A","description":"","faces":[{"name":"F","face":{"children":[{"type":"text","text":27}]}}]})").ok);
+    const auto text = std::string(200, 'x');
+    CHECK_FALSE(packages.importPackage("{\"name\":\"P\",\"author\":\"A\",\"description\":\""+text+"\",\"faces\":[{\"name\":\"F\",\"face\":{}}]}").ok);
+    CHECK(mg::json::parse(R"({"text":"brackets [] {}","a":[{}]})", 3).valid());
+    CHECK_FALSE(mg::json::parse("[[[[]]]]", 3).valid());
+}
+
+TEST_CASE("face policy rejects excessive tree and aggregate tick work") {
+    mg::ResourcePolicy policy;
+    policy.maxElements = 2;
+    policy.maxTreeDepth = 1;
+    mg::gauge::GaugeFace face(policy);
+    auto tree = mg::json::parse(R"({"children":[{"type":"frame","children":[{"type":"text"}]}]})");
+    CHECK_FALSE(face.load(tree.root()));
+    auto ticks = mg::json::parse(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":2147483647}}}]}]})");
+    CHECK_FALSE(face.load(ticks.root()));
+}
+
+#include "TextGraphicsContext.h"
+#include <multigauge/context/Manager.h>
+#include <multigauge/navigation/Manager.h>
+#include <multigauge/graphics/UserPalette.h>
+TEST_CASE("navigation releases candidate images and restores the previous face or empty fallback") {
+    struct Images : TextGraphicsContext {
+        int calls = 0, live = 0, peak = 0, failAt = 0;
+        bool failAll = false;
+        mg::images::Image createNativeImage(const mg::graphics::rgba*, int w, int h) override {
+            ++calls;
+            if (failAll || calls == failAt) return {};
+            ++live; peak = std::max(peak, live);
+            return {w,h,this,[](void* p) { --static_cast<Images*>(p)->live; }};
+        }
+    } graphics;
+    MemoryFileSystem fs;
+    std::vector<unsigned char> png;
+    REQUIRE(lodepng::encode(png, std::vector<unsigned char>(16,255), 2,2) == 0);
+    REQUIRE(fs.writeBytes("/assets/images/p.png", png.data(), png.size()));
+    mg::graphics::UserPalette palette;
+    mg::package::Manager packages(fs, "/data");
+    mg::context::Manager contexts(fs, "/data", palette);
+    mg::editor::Manager editors;
+    mg::navigation::Manager navigation(contexts, packages, editors);
+    const auto id = contexts.add(graphics);
+    const std::string single = R"({"children":[{"type":"image","path":"p.png"}]})";
+    const std::string two = R"({"children":[{"type":"image","path":"p.png"},{"type":"image","path":"p.png"}]})";
+    REQUIRE(navigation.showGauge(id, single));
+    auto* original = contexts.getScreen(id);
+    CHECK(graphics.live == 1);
+    graphics.failAt = graphics.calls + 2;
+    CHECK_FALSE(navigation.showGauge(id, two));
+    CHECK(contexts.getScreen(id) == original);
+    CHECK(graphics.live == 1);
+    CHECK(graphics.peak == 1); // old resource released before any candidate resource
+    graphics.failAll = true;
+    CHECK_FALSE(navigation.showGauge(id, single));
+    CHECK_FALSE(contexts.hasScreen(id));
+    CHECK(graphics.live == 0);
+    graphics.failAll = false;
+    CHECK(navigation.showGauge(id, single));
+}
+
+TEST_CASE("every persisted installation checkpoint reconstructs as absent or fully committed") {
+    const std::string input = R"({"name":"Checkpoint","author":"A","description":"D","faces":[{"name":"One","face":{"children":[]}},{"name":"Two","face":{}}]})";
+    MemoryFileSystem fs;
+    mg::package::Manager manager(fs, "/data");
+    REQUIRE(manager.importPackage(input).ok);
+    std::vector<MemoryFileSystem> images;
+    fs.checkpoint = [&] {
+        images.push_back(fs);
+        images.back().checkpoint = {};
+    };
+    REQUIRE(manager.importPackage(input).ok);
+    fs.checkpoint = {};
+    REQUIRE(images.size() > 8);
+    for (auto& image : images) {
+        const bool published = image.exists("/data/packages/checkpoint-2/manifest.json");
+        mg::package::Manager restarted(image, "/data");
+        restarted.rebuildLibrary();
+        REQUIRE(restarted.exportPackage("checkpoint").ok);
+        CHECK(restarted.exportPackage("checkpoint-2").ok == published);
+        if (published) {
+            auto result = restarted.exportPackage("checkpoint-2");
+            CHECK(result.data.root().member("faces").size() == 2);
+        }
+    }
+}
+
+TEST_CASE("duplicate children and direct property callbacks cannot bypass tree budgets") {
+    mg::ResourcePolicy policy;
+    policy.maxElements = 1;
+    mg::gauge::GaugeFace face(policy);
+    auto duplicate = mg::json::parse(R"({"children":[],"children":[{"type":"text"},{"type":"text"}]})");
+    CHECK_FALSE(face.load(duplicate.root()));
+    auto array = mg::json::parse(R"([{"type":"text"},{"type":"text"}])");
+    CHECK_FALSE(face.setProperty("children", array.root()));
+}
+
+TEST_CASE("a late publication error cannot roll back an already visible manifest") {
+    MemoryFileSystem fs;
+    mg::package::Manager manager(fs, "/data");
+    fs.failRenameAfterCommit = true;
+    REQUIRE(manager.importPackage(R"({"name":"Late","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
+    fs.failRenameAfterCommit = false;
+    mg::package::Manager restarted(fs, "/data");
+    restarted.rebuildLibrary();
+    CHECK(restarted.exportPackage("late").ok);
 }

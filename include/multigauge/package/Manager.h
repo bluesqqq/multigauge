@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <multigauge/ResourcePolicy.h>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,8 @@ public:
     /// Creates a package manager for `dataRoot`.
     /// @param fs File system used for package storage.
     /// @param dataRoot Base directory for package data.
-    Manager(io::FileSystem& fs, std::string dataRoot);
+    Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy = {});
+    const ResourcePolicy& resourcePolicy() const noexcept { return policy_; }
 
     //----------[ QUERY ]----------//
 
@@ -114,11 +116,12 @@ private:
 
     static void sortCache(std::vector<PackageRecord>& cache);
     static void rebuildDisplayNames(std::vector<PackageRecord>& cache);
-    static std::vector<PackageRecord> readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot);
+    static std::vector<PackageRecord> readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot, const ResourcePolicy& policy);
 
     bool refreshCacheFromDisk() const;
     bool writeLibraryIndexFromCache() const;
 
+    ResourcePolicy policy_;
     io::FileSystem& fs;
     std::string dataRoot;
     mutable bool cacheReady = false;

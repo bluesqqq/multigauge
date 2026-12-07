@@ -27,6 +27,10 @@ public:
     //----------[ LIFECYCLE ]----------//
 
     virtual void onShow(context::Context& context) {};
+    /// Prepare before activation. Existing screen types retain onShow behavior.
+    virtual bool prepare(context::Context& context) { onShow(context); return true; }
+    /// Suspend backend resources without discarding restorable definition/state.
+    virtual void releaseResources() noexcept {}
     virtual void onHide(context::Context& context) {};
 
     /// @brief Handles a navigation action from a bound control port.

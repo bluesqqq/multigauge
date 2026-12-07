@@ -38,6 +38,7 @@ struct RuntimeConfig {
     /// The host initializes a separate destination before recording and keeps it
     /// alive for the lifetime of the Runtime.
     io::FileSystem* recordingFileSystem = nullptr;
+    ResourcePolicy resources;
 };
 
 /// @brief Owns the long-lived state of one Multigauge runtime instance.
@@ -102,6 +103,7 @@ public:
 
 private:
     std::string dataRoot_;
+    ResourcePolicy resources_;
 
     std::unique_ptr<package::Manager> packages_;
     sensor::Manager sensors_;
