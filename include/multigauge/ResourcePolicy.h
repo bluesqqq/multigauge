@@ -23,7 +23,7 @@ struct ResourcePolicy {
         ResourcePolicy policy;
         policy.maxJsonDepth = 48;
         policy.maxTreeDepth = 16;
-        policy.maxTickWork = 16384;
+        policy.maxTickWork = 2048;
         policy.maxNativeImageBytes = 512 * 1024;
         return policy;
     }

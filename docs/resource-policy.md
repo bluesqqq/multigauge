@@ -14,7 +14,7 @@ stack; the portable tree default is 32. The existing Clay element setting
 (default 64, configurable with MG_GAUGE_MAX_LAYOUT_ELEMENTS) becomes an enforced
 node count, and explicitly raising the policy also sizes Clay to match.
 
-Tick-work budgets are 65,536 portable and 16,384 embedded visits per face;
+Tick-work budgets are 65,536 portable and 2,048 embedded visits per face;
 they count repeated traversal across subdivision levels, not only visible ticks.
 They prevent billions of visits from compact definitions, not enforce 60 FPS.
 Graphs allow 4,096 samples per graph (about 64 KiB for the current TimeValue),
@@ -51,3 +51,8 @@ the screen; the existing context background is the allocation-free fallback.
 Custom Screen subclasses can override prepare/releaseResources; prepare runs
 before old onHide and activation, and must report resource failure. Direct
 onShow calls retain their legacy void signature and cannot report success.
+
+The 2,048 embedded tick allowance follows the Waveshare hardware sweep: 35.8 ms
+median at 2,048 visits, 59.7 ms at 4,096, and 107.6 ms at 8,192. This is a
+responsiveness bound, not a 60 FPS promise. Portable defaults and host overrides
+remain configurable; higher production-board limits require measurements.
