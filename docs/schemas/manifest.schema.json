@@ -9,7 +9,7 @@
       "$ref": "#/$defs/nonEmptyString"
     },
     "author": {
-      "$ref": "#/$defs/nonEmptyString"
+      "type": "string"
     },
     "description": {
       "type": "string"

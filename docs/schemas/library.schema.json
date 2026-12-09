@@ -31,7 +31,7 @@
           "$ref": "#/$defs/nonEmptyString"
         },
         "author": {
-          "$ref": "#/$defs/nonEmptyString"
+          "type": "string"
         }
       },
       "required": [

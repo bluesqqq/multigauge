@@ -355,8 +355,10 @@ bool Editor::restorePackage(const std::string& text) {
 
     PackageInfo package;
     if (!json::getStringMember(document.root(), "name", package.name) ||
-        !json::getStringMember(document.root(), "author", package.author) ||
-        !json::getStringMember(document.root(), "description", package.description)) {
+        (document.root().member("author").valid() &&
+         !json::getStringMember(document.root(), "author", package.author)) ||
+        (document.root().member("description").valid() &&
+         !json::getStringMember(document.root(), "description", package.description))) {
         return false;
     }
 

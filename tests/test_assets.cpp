@@ -17,6 +17,52 @@ using mg::test::MemoryFileSystem;
 
 } // namespace
 
+TEST_CASE("package metadata is optional except for name") {
+    struct MetadataCase {
+        const char* json;
+        const char* author;
+        const char* description;
+    };
+    const MetadataCase cases[] = {
+        {R"({"name":"Metadata","faces":[{"name":"Face","face":{}}]})", "", ""},
+        {R"({"name":"Metadata","author":"","faces":[{"name":"Face","face":{}}]})", "", ""},
+        {R"({"name":"Metadata","description":"","faces":[{"name":"Face","face":{}}]})", "", ""},
+        {R"({"name":"Metadata","author":"A","description":"D","faces":[{"name":"Face","face":{}}]})", "A", "D"},
+    };
+    for (const auto& entry : cases) {
+        MemoryFileSystem fs;
+        mg::package::Manager packages(fs, "/data");
+        REQUIRE(packages.importPackage(entry.json).ok);
+        mg::package::Manager restarted(fs, "/data");
+        restarted.rebuildLibrary();
+        REQUIRE(restarted.exportPackage("metadata").ok);
+        std::vector<mg::PackageSummary> summaries;
+        REQUIRE(restarted.listPackages(summaries));
+        REQUIRE(summaries.size() == 1);
+        CHECK(summaries.front().author == entry.author);
+        CHECK(summaries.front().description == entry.description);
+
+        mg::editor::Editor editor;
+        REQUIRE(editor.loadPackage(entry.json));
+        CHECK(editor.packageInfo().name == "Metadata");
+        REQUIRE(editor.setPackageInfo({"Changed", "", "Updated"}));
+        REQUIRE(editor.undo());
+        CHECK(editor.packageInfo().name == "Metadata");
+    }
+
+    for (const char* input : {
+             R"({"faces":[{"name":"Face","face":{}}]})",
+             R"({"name":"","faces":[{"name":"Face","face":{}}]})",
+             R"({"name":null,"faces":[{"name":"Face","face":{}}]})",
+             R"({"name":"P","author":null,"faces":[{"name":"Face","face":{}}]})",
+             R"({"name":"P","description":7,"faces":[{"name":"Face","face":{}}]})",
+             R"({"name":"P","extra":"unsupported","faces":[{"name":"Face","face":{}}]})"}) {
+        MemoryFileSystem fs;
+        mg::package::Manager packages(fs, "/data");
+        CHECK_FALSE(packages.importPackage(input).ok);
+    }
+}
+
 TEST_CASE("package summary descriptions refresh on import rebuild and removal") {
     MemoryFileSystem fs;
     mg::package::Manager packages(fs, "/data");
