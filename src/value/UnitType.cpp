@@ -85,25 +85,16 @@ UnitType::UnitType(
 
 /* ----- LOOKUP ----- */
 
-const UnitType* UnitType::find(std::string_view name) noexcept {
-    static const std::array registry{
-        std::pair{std::string_view("temperature"), &temperature},
-        std::pair{std::string_view("distance"), &distance},
-        std::pair{std::string_view("pressure"), &pressure},
-        std::pair{std::string_view("velocity"), &velocity},
-        std::pair{std::string_view("acceleration"), &acceleration},
-        std::pair{std::string_view("volume"), &volume},
-        std::pair{std::string_view("volumePerTime"), &volumePerTime},
-        std::pair{std::string_view("revolutions"), &revolutions},
-        std::pair{std::string_view("angle"), &angle},
-        std::pair{std::string_view("percentage"), &percentage},
+std::span<const UnitType* const> UnitType::all() noexcept {
+    static const std::array<const UnitType*, 10> registry{
+        &temperature, &distance, &pressure, &velocity, &acceleration,
+        &volume, &volumePerTime, &revolutions, &angle, &percentage,
     };
-
-    const auto found = std::find_if(registry.begin(), registry.end(), [name](const auto& entry) {
-        return entry.first == name;
-    });
-
-    return found == registry.end() ? nullptr : found->second;
+    return registry;
+}
+const UnitType* UnitType::find(std::string_view name) noexcept {
+    for (const auto* type : all()) if (type->name() == name) return type;
+    return nullptr;
 }
 
 /* ----- CONVERSION ----- */

@@ -1,10 +1,11 @@
 #include <multigauge/value/ValueView.h>
+#include <multigauge/value/UnitPreferences.h>
 
 #include <algorithm>
 
 namespace mg {
 
-UnitIndex ValueView::getUnitIndex() const noexcept { return unitIndex_.has_value() ? unitIndex_.value() : BASE_UNIT; }
+UnitIndex ValueView::getUnitIndex() const noexcept { return unitIndex_.has_value() ? unitIndex_.value() : UnitPreferences::get(value_.unit()); }
 
 ValueView::ValueView() noexcept {}
 

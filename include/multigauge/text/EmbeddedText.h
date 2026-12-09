@@ -11,6 +11,7 @@
 #include <multigauge/properties/Codec.h>
 #include <multigauge/text/TextBuffer.h>
 #include <multigauge/value/UnitType.h>
+#include <multigauge/value/UnitPreferences.h>
 #include <multigauge/value/ValueRegistry.h>
 
 namespace mg::text {
@@ -40,6 +41,7 @@ enum class ParseError : uint8_t {
 struct Spec {
     std::string_view name;
     UnitIndex unit = BASE_UNIT;
+    bool preferredUnit = true;
     int8_t decimals = -1;
     uint8_t flags = None;
     ParseError error = ParseError::None;
@@ -105,6 +107,7 @@ inline Spec parseValueSpec(std::string_view input) noexcept {
     spec.name = lhs.substr(0, i);
 
     if (i < lhs.size() && lhs[i] == '=') {
+        spec.preferredUnit = false;
         ++i;
 
         int value = 0;
@@ -220,6 +223,7 @@ struct StringPart {
 struct ValueEmbedMetadata {
     ::mg::ValueHandle value;
     UnitIndex unit = BASE_UNIT;
+    bool preferredUnit = true;
     int8_t decimals = -1;
     uint8_t flags = None;
 };
@@ -235,6 +239,7 @@ inline bool appendValue(
     const ::mg::UnitType* unitType = ::mg::ValueRegistry::unit(metadata.value);
     if (!unitType) return false;
 
+    const UnitIndex displayUnit = metadata.preferredUnit ? UnitPreferences::get(unitType) : metadata.unit;
     const bool fullName =
         (metadata.flags & NoAbbreviation) != 0;
 
@@ -242,7 +247,7 @@ inline bool appendValue(
         (metadata.flags & UnitOnly) != 0;
 
     const ::mg::Unit* selected =
-        unitType->unit(metadata.unit);
+        unitType->unit(displayUnit);
 
     const ::mg::Unit& unit =
         selected
@@ -290,10 +295,10 @@ inline bool appendValue(
 
     const float shown =
         (metadata.flags & Minimum) != 0
-            ? unitType->convertFromBase(::mg::ValueRegistry::minimum(metadata.value), metadata.unit)
+            ? unitType->convertFromBase(::mg::ValueRegistry::minimum(metadata.value), displayUnit)
             : (metadata.flags & Maximum) != 0
-                ? unitType->convertFromBase(::mg::ValueRegistry::maximum(metadata.value), metadata.unit)
-                : unitType->convertFromBase(::mg::ValueRegistry::value(metadata.value), metadata.unit);
+                ? unitType->convertFromBase(::mg::ValueRegistry::maximum(metadata.value), displayUnit)
+                : unitType->convertFromBase(::mg::ValueRegistry::value(metadata.value), displayUnit);
 
     const uint8_t decimals =
         metadata.decimals < 0
@@ -341,6 +346,7 @@ inline bool parseValue(
     }
 
     metadata.unit = spec.unit;
+    metadata.preferredUnit = spec.preferredUnit;
     metadata.decimals = spec.decimals;
     metadata.flags = spec.flags;
 
