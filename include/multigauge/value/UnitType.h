@@ -38,6 +38,9 @@ public:
     [[nodiscard]]
     static const UnitType* find(std::string_view name) noexcept;
 
+    /// @brief Borrowed process-lifetime registry view; ordering is not a serialized identifier.
+    static std::span<const UnitType* const> all() noexcept;
+
     /* ----- CONVERSION ----- */
 
     /// @brief Converts a value from one unit to another.

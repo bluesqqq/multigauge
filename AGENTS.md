@@ -49,3 +49,8 @@ Tests live in `tests/` and are registered through CTest. Add focused doctest cas
 - The root `CMakeLists.txt` fetches pinned third-party sources during configure with `FetchContent`.
 - Do not commit third-party source trees into this repository.
 - Keep dependency versions pinned and update them intentionally when changing the fetch URLs or tags.
+
+Display defaults use `UnitPreferences` outside the immutable `UnitType` tables.
+Hosts own persistence and publish defaults between frames. Explicit ValueView
+unit indices and EmbeddedText `=unitIndex` overrides retain their semantics;
+unit registry order is not a serialized identifier. See `docs/storage.md`.

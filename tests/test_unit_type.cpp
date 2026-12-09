@@ -180,3 +180,30 @@ TEST_CASE("UnitType find resolves known global unit types and returns nullptr fo
   CHECK(mg::UnitType::find("") == nullptr);
   CHECK(mg::UnitType::find("Temperature") == nullptr);
 }
+
+
+#include <multigauge/value/UnitPreferences.h>
+#include <multigauge/value/ValueView.h>
+#include <multigauge/text/EmbeddedText.h>
+TEST_CASE("Preferred unit defaults follow registry selections without replacing explicit units") {
+    const auto previous = mg::UnitPreferences::snapshot();
+    struct Restore { mg::UnitPreferences::Selection old; ~Restore() { (void)mg::UnitPreferences::apply(old); } } restore{previous};
+    auto selected = previous;
+    const auto types = mg::UnitType::all(); REQUIRE(types.size() == selected.size());
+    for (std::size_t i=0;i<types.size();++i) if (types[i]->name() == "temperature") selected[i] = 1;
+    mg::text::EmbeddedText implicit("{engineCoolantTemp.0}"), explicitBase("{engineCoolantTemp=0.0}");
+    REQUIRE(mg::UnitPreferences::apply(selected));
+    auto invalid = selected; invalid[0] = 127; CHECK_FALSE(mg::UnitPreferences::apply(invalid)); CHECK(mg::UnitPreferences::snapshot() == selected);
+    mg::ValueView automatic("engineCoolantTemp"); CHECK(automatic.unit()->abbreviation == "F");
+    mg::ValueView explicitUnit;
+    const auto doc = mg::json::parse(R"({"id":"engineCoolantTemp","unitIndex":0})");
+    REQUIRE(mg::decodeAny(doc.root(), explicitUnit)); CHECK(explicitUnit.unit()->abbreviation == "C");
+    const auto value = mg::ValueRegistry::handle(mg::BuiltInValue::engineCoolantTemp);
+    REQUIRE(mg::ValueRegistry::set(value, 100));
+    std::array<char, 64> buffer{}; mg::text::TextBuffer output(buffer.data(),buffer.size());
+    REQUIRE(implicit.render(output)); CHECK(output.view() == "212F");
+    REQUIRE(explicitBase.render(output)); CHECK(output.view() == "100C");
+    selected = {}; REQUIRE(mg::UnitPreferences::apply(selected));
+    REQUIRE(implicit.render(output)); CHECK(output.view() == "100C");
+    (void)mg::ValueRegistry::invalidate(value);
+}
