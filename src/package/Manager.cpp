@@ -452,7 +452,7 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
         return false;
     }
 
-    const char* requiredKeys[] = {"name", "author", "description", "faces"};
+    const char* requiredKeys[] = {"name", "faces"};
     for (const char* key : requiredKeys) {
         if (!input.member(key).valid()) {
             error = std::string("Package JSON is missing required field: ") + key;
@@ -460,7 +460,9 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
         }
     }
 
-    if (input.size() != 4 && input.size() != 5) {
+    const std::size_t expectedSize = 2 + input.member("author").valid() +
+                                     input.member("description").valid() + input.member("assets").valid();
+    if (input.size() != expectedSize) {
         error = "Package JSON contains unsupported fields";
         return false;
     }
@@ -473,12 +475,12 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
         return false;
     }
 
-    if (!input.member("author").read(author) || author.empty()) {
-        error = "Package author must be a non-empty string";
+    if (input.member("author").valid() && !input.member("author").read(author)) {
+        error = "Package author must be a string";
         return false;
     }
 
-    if (!input.member("description").read(description)) {
+    if (input.member("description").valid() && !input.member("description").read(description)) {
         error = "Package description must be a string";
         return false;
     }
@@ -556,12 +558,12 @@ Result Manager::importPackage(json::Reader input) {
     std::string packageAuthor;
     std::string packageDescription;
 
-    if (!getStringMember(input, "name", packageName) ||
-        !getStringMember(input, "author", packageAuthor) ||
-        !getStringMember(input, "description", packageDescription)) {
+    if (!getStringMember(input, "name", packageName)) {
         LOG_ERROR(TAG, "importPackage: missing required package fields");
         return Error("Package JSON is missing required fields");
     }
+    (void)getStringMember(input, "author", packageAuthor);
+    (void)getStringMember(input, "description", packageDescription);
 
     if (!cacheReady) {
         (void)refreshCacheFromDisk();

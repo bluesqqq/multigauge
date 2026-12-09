@@ -22,6 +22,8 @@ Multigauge stores runtime data below an implementation-selected data root:
 `package::Manager::importPackage` accepts [package.schema.json](./schemas/package.schema.json), assigns
 internal package and face IDs, and writes individual face documents. `exportPackage`
 reconstructs the package document without those internal IDs.
+Package name is required and non-empty. Author and description are optional
+strings; absent values are stored as empty strings in installed manifests.
 
 `manifest.json`, `library.json`, and each face document follow
 [manifest.schema.json](./schemas/manifest.schema.json),
