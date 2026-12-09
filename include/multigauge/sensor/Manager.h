@@ -128,6 +128,8 @@ public:
     };
     /// @brief Metadata for the selected binding, observed at its last sequence change.
     /// Call on the manager update thread. Unbound values have unknown source timing.
+    // If no source remains selectable, a previously sampled enabled binding
+    // retains known timing but reports unavailable; held values must not look fresh.
     [[nodiscard]] SampleInfo sampleInfo(ValueHandle value) const noexcept;
 
 
