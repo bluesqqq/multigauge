@@ -82,3 +82,8 @@ Runtime defaults are shared like the value registry, not per render context.
 Hosts publish them between frames. Defaults use ten atomic bytes, no recurring
 allocation, and lookup bounded by the ten built-in groups. Unregistered unit
 types retain base-unit defaults.
+
+The sensor manager exposes selected-binding sample metadata without changing
+stored sensor documents. Sample time is when the manager observed a provider
+sequence change, not an invented hardware/UTC timestamp. Reads belong to the
+manager owner thread; ports publish synchronized snapshots for other tasks.

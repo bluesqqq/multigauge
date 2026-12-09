@@ -320,6 +320,7 @@ void Manager::update(std::chrono::microseconds e, std::chrono::microseconds n) {
 
 void Manager::evaluateBindings(std::chrono::microseconds n) {
     for (auto & r: bindings_) {
+        r.selected = false;
         auto * s = findSensor(r.binding.providerId, r.binding.sensorId);
         if (s && s -> reading().available() && (!r.hasSample || s -> reading().sequence != r.lastSequence)) {
             r.lastSequence = s -> reading().sequence;
@@ -335,7 +336,7 @@ void Manager::evaluateBindings(std::chrono::microseconds n) {
             if (bindings_[j].binding.enabled && bindings_[j].binding.valueId == t) first = false;
         if (!first) continue;
         (void) ValueRegistry::invalidate(ValueRegistry::resolve(t));
-        const BindingRuntime * best = nullptr;
+        BindingRuntime * best = nullptr;
         for (auto & r: bindings_) {
             auto & b = r.binding;
             auto * s = findSensor(b.providerId, b.sensorId);
@@ -343,10 +344,24 @@ void Manager::evaluateBindings(std::chrono::microseconds n) {
             if (!best || b.priority > best -> binding.priority || (b.priority == best -> binding.priority && b.id < best -> binding.id)) best = & r;
         }
         if (best) {
+            best->selected = true;
             auto * s = findSensor(best -> binding.providerId, best -> binding.sensorId);
             (void) ValueRegistry::set(ValueRegistry::resolve(t), s -> unit() -> convertToBase(s -> reading().value, s -> unitIndex()));
         }
     }
+}
+
+Manager::SampleInfo Manager::sampleInfo(ValueHandle value) const noexcept {
+    if (!value.valid()) return {};
+    const auto id = ValueRegistry::id(value);
+    for (std::size_t i=0;i<bindings_.size();++i) {
+        const auto& binding = bindings_[i];
+        if (!binding.selected || binding.binding.valueId != id) continue;
+        const auto* sensor = findSensor(binding.binding.providerId, binding.binding.sensorId);
+        return {binding.lastSample, binding.binding.staleAfter, binding.lastSequence,
+                static_cast<std::uint32_t>(i + 1), true, sensor && sensor->reading().available()};
+    }
+    return {};
 }
 
 ProviderConfig * Manager::providerConfig(std::string_view i) noexcept {

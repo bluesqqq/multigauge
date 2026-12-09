@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <multigauge/Result.h>
+#include <multigauge/value/ValueHandle.h>
 #include <multigauge/sensor/Types.h>
 #include <multigauge/sensor/Registry.h>
 
@@ -120,6 +121,16 @@ public:
     /// @param now Monotonic time used to evaluate reading staleness.
     void update(std::chrono::microseconds elapsed, std::chrono::microseconds now);
 
+    struct SampleInfo {
+        std::chrono::microseconds sampledAt{}, staleAfter{};
+        std::uint32_t sequence = 0, source = 0;
+        bool known = false, available = false;
+    };
+    /// @brief Metadata for the selected binding, observed at its last sequence change.
+    /// Call on the manager update thread. Unbound values have unknown source timing.
+    [[nodiscard]] SampleInfo sampleInfo(ValueHandle value) const noexcept;
+
+
 private:
     //----------[ RUNTIME STATE ]----------//
 
@@ -128,6 +139,7 @@ private:
         std::chrono::microseconds lastSample{};
         std::uint32_t lastSequence = 0;
         bool hasSample = false;
+        bool selected = false;
     };
 
     //----------[ INTERNAL OPERATIONS ]----------//

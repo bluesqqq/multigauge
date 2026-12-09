@@ -150,3 +150,18 @@ TEST_CASE("sensor manager rejects malformed state without replacing current stat
 }
 
 } // namespace
+
+
+TEST_CASE("Source sample metadata advances only on provider sequence changes") {
+    using namespace std::chrono_literals;
+    MemoryFileSystem fs; mg::sensor::Manager manager(fs,"/telemetry"); REQUIRE(manager.load());
+    auto provider=std::make_unique<FakeProvider>(); auto* source=provider.get(); REQUIRE(manager.registerProvider(std::move(provider)));
+    REQUIRE(manager.upsertBinding({"metadata-rpm","aux-main","rpm","engineRPM",true,10,100ms}).ok);
+    const auto value=mg::ValueRegistry::handle(mg::BuiltInValue::engineRPM);
+    CHECK_FALSE(manager.sampleInfo(value).known);
+    manager.update(1ms,1ms); const auto first=manager.sampleInfo(value); REQUIRE(first.known); CHECK(first.available); CHECK(first.sampledAt == 1ms);
+    manager.update(40ms,41ms); CHECK(manager.sampleInfo(value).sampledAt == first.sampledAt);
+    ++source->sensor.reading_.sequence; manager.update(1ms,42ms); CHECK(manager.sampleInfo(value).sampledAt == 42ms);
+    source->sensor.reading_.status = mg::sensor::Status::Error; manager.update(1ms,43ms); CHECK_FALSE(manager.sampleInfo(value).available);
+    manager.update(101ms,144ms); CHECK_FALSE(manager.sampleInfo(value).known);
+}

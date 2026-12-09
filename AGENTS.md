@@ -54,3 +54,7 @@ Display defaults use `UnitPreferences` outside the immutable `UnitType` tables.
 Hosts own persistence and publish defaults between frames. Explicit ValueView
 unit indices and EmbeddedText `=unitIndex` overrides retain their semantics;
 unit registry order is not a serialized identifier. See `docs/storage.md`.
+
+Sensor `sampleInfo()` is an owner-thread metadata view of the selected binding.
+It reuses sequence/last-sample tracking; it does not change sensor persistence
+or claim hardware acquisition timestamps. Ports snapshot it before crossing tasks.
