@@ -354,13 +354,25 @@ void Manager::evaluateBindings(std::chrono::microseconds n) {
 Manager::SampleInfo Manager::sampleInfo(ValueHandle value) const noexcept {
     if (!value.valid()) return {};
     const auto id = ValueRegistry::id(value);
+    const BindingRuntime* previous = nullptr;
+    std::uint32_t previousSource = 0;
     for (std::size_t i=0;i<bindings_.size();++i) {
         const auto& binding = bindings_[i];
-        if (!binding.selected || binding.binding.valueId != id) continue;
+        if (binding.binding.valueId != id) continue;
+        if (!binding.selected) {
+            if (binding.binding.enabled && binding.hasSample && (!previous || binding.lastSample > previous->lastSample)) {
+                previous = &binding; previousSource = static_cast<std::uint32_t>(i + 1);
+            }
+            continue;
+        }
         const auto* sensor = findSensor(binding.binding.providerId, binding.binding.sensorId);
         return {binding.lastSample, binding.binding.staleAfter, binding.lastSequence,
                 static_cast<std::uint32_t>(i + 1), true, sensor && sensor->reading().available()};
     }
+    // Losing a selected source must not turn a held registry value into fresh,
+    // untimed telemetry. Preserve known expiry metadata and publish unavailable.
+    if (previous) return {previous->lastSample, previous->binding.staleAfter, previous->lastSequence,
+                          previousSource, true, false};
     return {};
 }
 

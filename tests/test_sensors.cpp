@@ -163,5 +163,8 @@ TEST_CASE("Source sample metadata advances only on provider sequence changes") {
     manager.update(40ms,41ms); CHECK(manager.sampleInfo(value).sampledAt == first.sampledAt);
     ++source->sensor.reading_.sequence; manager.update(1ms,42ms); CHECK(manager.sampleInfo(value).sampledAt == 42ms);
     source->sensor.reading_.status = mg::sensor::Status::Error; manager.update(1ms,43ms); CHECK_FALSE(manager.sampleInfo(value).available);
-    manager.update(101ms,144ms); CHECK_FALSE(manager.sampleInfo(value).known);
+    manager.update(101ms,144ms); CHECK(manager.sampleInfo(value).known); CHECK_FALSE(manager.sampleInfo(value).available);
+    CHECK(manager.sampleInfo(value).sampledAt == 42ms);
+    source->sensor.reading_.status = mg::sensor::Status::Available; ++source->sensor.reading_.sequence;
+    manager.update(1ms,145ms); CHECK(manager.sampleInfo(value).available); CHECK(manager.sampleInfo(value).sampledAt == 145ms);
 }
