@@ -6,13 +6,13 @@
 
 namespace mg::context {
 
-Manager::Manager(io::FileSystem& fs, std::string root, const graphics::UserPalette& palette)
-    : fs_(fs), root_(std::move(root)), palette_(palette) {}
+Manager::Manager(io::FileSystem& fs, std::string root, const graphics::UserPalette& palette, io::Logger* logger)
+    : fs_(fs), root_(std::move(root)), palette_(palette), logger_(logger) {}
 
 Manager::~Manager() = default;
 
 ContextId Manager::add(graphics::GraphicsContext& graphics) {
-    return contexts_.emplace(graphics, fs_, root_, palette_);
+    return contexts_.emplace(graphics, fs_, root_, palette_, logger_);
 }
 
 bool Manager::remove(ContextId id) {

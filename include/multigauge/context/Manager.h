@@ -14,7 +14,7 @@ namespace mg {
 // Forward declarations
 class Screen;
 namespace graphics { class GraphicsContext; class UserPalette; }
-namespace io { class FileSystem; }
+namespace io { class FileSystem; class Logger; }
 
 using ContextId = GenerationalHandle<struct ContextTag>;
 
@@ -24,10 +24,12 @@ namespace context {
 class Manager {
 public:
     //----------[ CTOR + DTOR ]----------//
+    /// The optional logger is borrowed by the manager and each owned context.
     Manager(
         io::FileSystem& fs,
         std::string dataRoot,
-        const graphics::UserPalette& palette
+        const graphics::UserPalette& palette,
+        io::Logger* logger = nullptr
     );
     ~Manager();
 
@@ -75,6 +77,7 @@ private:
     io::FileSystem& fs_;
     std::string root_;
     const graphics::UserPalette& palette_;
+    io::Logger* logger_;
     HandlePool<Context, ContextId> contexts_;
 };
 

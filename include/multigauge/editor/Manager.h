@@ -7,11 +7,16 @@
 #include <multigauge/editor/Clipboard.h>
 #include <multigauge/editor/Editor.h>
 
+namespace mg::io { class Logger; }
+
 namespace mg::editor {
 
 /// Owns editor instances for one Runtime.
 class Manager {
 public:
+    /// Optional logger borrowed throughout the manager lifetime.
+    explicit Manager(io::Logger* logger = nullptr) : logger_(logger) {}
+
     [[nodiscard]] EditorId create() { return editors_.emplace(); }
     [[nodiscard]] bool destroy(EditorId id) { return editors_.remove(id); }
     [[nodiscard]] bool exists(EditorId id) const noexcept { return editors_.exists(id); }
@@ -98,6 +103,7 @@ public:
     [[nodiscard]] const ClipboardState& clipboard() const noexcept { return clipboard_; }
 
 private:
+    io::Logger* logger_;
     HandlePool<Editor, EditorId> editors_;
     ClipboardState clipboard_;
 };

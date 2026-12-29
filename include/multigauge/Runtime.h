@@ -46,6 +46,7 @@ class Runtime {
 public:
     //----------[ CTOR + DTOR ]----------//
 
+    /// The filesystem, time source and optional logger are borrowed for the runtime lifetime.
     Runtime(
         io::FileSystem& fs,
         io::Time& time,

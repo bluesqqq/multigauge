@@ -1,7 +1,7 @@
 #include <multigauge/Runtime.h>
 
 #include <multigauge/graphics/UserPalette.h>
-#include <multigauge/io/Log.h>
+#include <multigauge/io/Logger.h>
 
 #include <utility>
 
@@ -16,6 +16,9 @@ Runtime::Runtime(
     resources_(config.resources),
     sensors_(fs, dataRoot_),
     settings_(fs, dataRoot_),
+#if MG_BUILD_EDITOR
+    editors_(logger),
+#endif
     fs_(fs),
     recordingFileSystem_(config.recordingFileSystem ? *config.recordingFileSystem : fs),
     time_(time),
@@ -28,17 +31,16 @@ bool Runtime::init() {
     constexpr const char* TAG = "init";
     if (initialized_) return true;
 
-    io::setLogger(logger_);
     if (logger_ && !logger_->init()) return false;
 
     if (!fs_.init()) {
-        LOG_ERROR(TAG, "Failed to initialize filesystem.");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to initialize filesystem.");
         return false;
     }
 
-    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, resources_);
+    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, resources_, logger_);
     if (!packages_->rebuildLibrary()) {
-        LOG_ERROR(TAG, "Failed to initialize package cache.");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to initialize package cache.");
         shutdown();
         return false;
     }
@@ -46,7 +48,7 @@ bool Runtime::init() {
     if (!settings_.load(userPalette_)) return false;
     if (!sensors_.load()) return false;
 
-    contexts_ = std::make_unique<context::Manager>(fs_, dataRoot_, userPalette_);
+    contexts_ = std::make_unique<context::Manager>(fs_, dataRoot_, userPalette_, logger_);
     navigation_ = std::make_unique<navigation::Manager>(
         *contexts_, *packages_
 #if MG_BUILD_EDITOR
@@ -55,7 +57,7 @@ bool Runtime::init() {
     );
     controls_ = std::make_unique<control::Manager>(fs_, dataRoot_, *navigation_);
     if (!controls_->load()) return false;
-    recordings_.emplace(recordingFileSystem_);
+    recordings_.emplace(recordingFileSystem_, logger_);
     lastElapsed_ = time_.elapsed();
     initialized_ = true;
     return true;

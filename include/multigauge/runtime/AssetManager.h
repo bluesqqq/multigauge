@@ -21,11 +21,14 @@ class AssetManager {
     private:
         io::FileSystem* fs;
         std::string dataRoot;
+        io::Logger* logger_;
         ResourcePolicy policy_;
         std::size_t nativeBytes_ = 0;
 
     public:
-        AssetManager(io::FileSystem& fs, std::string dataRoot) : fs(&fs), dataRoot(std::move(dataRoot)) {}
+        /// The optional logger is borrowed for the lifetime of the asset manager.
+        AssetManager(io::FileSystem& fs, std::string dataRoot, io::Logger* logger = nullptr)
+            : fs(&fs), dataRoot(std::move(dataRoot)), logger_(logger) {}
 
         /// Starts accounting for one face initialization. Call after releasing
         /// resources from a previous initialization; repeated references count.

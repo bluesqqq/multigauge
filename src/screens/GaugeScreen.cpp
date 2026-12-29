@@ -2,7 +2,6 @@
 
 #include <multigauge/control/Action.h>
 #include <multigauge/context/Context.h>
-#include <multigauge/io/Log.h>
 
 namespace mg {
 
