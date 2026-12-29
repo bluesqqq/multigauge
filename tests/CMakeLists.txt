@@ -33,6 +33,7 @@ add_executable(multigauge_core_tests ${MULTIGAUGE_CORE_TEST_SOURCES})
 
 target_include_directories(multigauge_core_tests PRIVATE
   "${MULTIGAUGE_DOCTEST_INCLUDE_DIR}"
+  "${clay_SOURCE_DIR}"
 )
 
 target_link_libraries(multigauge_core_tests
@@ -47,6 +48,7 @@ if(NOT EMSCRIPTEN)
   # Emscripten consumers choose their own exception-catching mode. This test
   # injects C++ exceptions and is enforced by the native configurations.
   add_executable(multigauge_allocation_failure_tests test_allocation_failure.cpp)
+  target_include_directories(multigauge_allocation_failure_tests PRIVATE "${clay_SOURCE_DIR}")
   target_link_libraries(multigauge_allocation_failure_tests PRIVATE multigauge)
   add_test(NAME multigauge_allocation_failure_tests COMMAND multigauge_allocation_failure_tests)
 endif()

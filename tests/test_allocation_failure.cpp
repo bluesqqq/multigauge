@@ -1,3 +1,5 @@
+#include "ClayTestContext.h"
+#include <multigauge/gauge/GaugeFace.h>
 #include <multigauge/container/GenerationalHandle.h>
 #include <multigauge/container/HandlePool.h>
 #include <multigauge/json/Json.h>
@@ -44,6 +46,29 @@ struct PoolValue {
 
 using PoolHandle = mg::GenerationalHandle<struct PoolTag>;
 using Pool = mg::HandlePool<PoolValue, PoolHandle>;
+
+bool clayConstructionFailure() {
+    mg::test::ClayTestContext external;
+    if (!external.context) return false;
+    bool caught = false;
+    failLargeAllocation = true;
+    try {
+        mg::gauge::GaugeFace face;
+    } catch (const std::bad_alloc&) {
+        caught = true;
+    }
+    failLargeAllocation = false;
+    if (!caught || Clay_GetCurrentContext() != external.context) return false;
+    {
+        mg::gauge::GaugeFace face;
+        if (Clay_GetCurrentContext() != external.context) return false;
+        face.update(std::chrono::milliseconds(16));
+        if (Clay_GetCurrentContext() != external.context) return false;
+    }
+    return Clay_GetCurrentContext() == external.context &&
+           Clay_GetMaxElementCount() == 8 &&
+           Clay_GetMaxMeasureTextCacheWordCount() == 16;
+}
 
 bool poolInsertionFailures(bool reuse) {
     int failures = 0;
@@ -96,6 +121,10 @@ bool poolInsertionFailures(bool reuse) {
 } // namespace
 
 int main() {
+    if (!clayConstructionFailure()) {
+        std::fprintf(stderr, "Clay context was not restored after face construction failure\n");
+        return 1;
+    }
     if (!poolInsertionFailures(false) || !poolInsertionFailures(true)) {
         std::fprintf(stderr, "Handle pool insertion failure damaged membership or invalidation\n");
         return 1;
