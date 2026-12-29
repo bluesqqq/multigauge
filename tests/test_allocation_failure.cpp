@@ -121,6 +121,11 @@ bool poolInsertionFailures(bool reuse) {
 } // namespace
 
 int main() {
+    const mg::graphics::rgba color(1, 10, 255, 0);
+    failAfter = 0;
+    const auto text = color.toHex();
+    failAfter = -1;
+    if (std::string_view(text.data()) != "#010AFF00") return 1;
     if (!clayConstructionFailure()) {
         std::fprintf(stderr, "Clay context was not restored after face construction failure\n");
         return 1;

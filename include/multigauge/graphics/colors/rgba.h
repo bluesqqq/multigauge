@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -40,7 +41,8 @@ struct rgba {
 
     static bool fromString(const char* s, rgba& out);
 
-    const char* toHex() const;
+    /// Returns owned, null-terminated uppercase #RRGGBBAA text.
+    [[nodiscard]] std::array<char, 10> toHex() const noexcept;
 
     void blend(const rgba& other, float t);
 
@@ -217,7 +219,7 @@ CODEC_BEGIN(graphics::rgba)
     }
 
     ENCODE() {
-        return out.write(v.toHex());
+        return out.write(v.toHex().data());
     }
 CODEC_END()
 

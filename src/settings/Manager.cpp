@@ -124,7 +124,7 @@ bool Manager::writeDocument(json::Writer& writer) const {
         if (!root.write("version", 1) ||
             !root.writeArray("userColors", [&](json::ArrayWriter& colors) {
                 for (const graphics::rgba color : userColors_) {
-                    if (!colors.write(color.toHex())) return false;
+                    if (!colors.write(color.toHex().data())) return false;
                 }
                 return true;
             })) {
