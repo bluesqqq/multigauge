@@ -15,10 +15,15 @@ bool rgba::fromString(const char *s, rgba &out) {
     return parse_hex(s, out) || parse_keyword(s, out);
 }
 
-const char *rgba::toHex() const {
-    thread_local char buf[10];
-    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", (unsigned)r, (unsigned)g, (unsigned)b, (unsigned)a);
-    return buf;
+std::array<char, 10> rgba::toHex() const noexcept {
+    constexpr char digits[] = "0123456789ABCDEF";
+    const std::array channels{r, g, b, a};
+    std::array<char, 10> text{'#'};
+    for (std::size_t i = 0; i < channels.size(); ++i) {
+        text[2 * i + 1] = digits[channels[i] >> 4];
+        text[2 * i + 2] = digits[channels[i] & 0x0F];
+    }
+    return text;
 }
 
 void rgba::blend(const rgba &other, float t) {

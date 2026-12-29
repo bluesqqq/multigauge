@@ -28,6 +28,23 @@ ColorResolver::Frame makeFrame(ColorFrame& frame, ColorResolver& resolver, UserP
 
 } // namespace
 
+TEST_CASE("RGBA hex strings own independent null-terminated text") {
+    const rgba first(0x01, 0xAB, 0x0F, 0xFF);
+    const rgba second(0xFF, 0x00, 0x10, 0x8E);
+    const auto firstHex = first.toHex();
+    const auto secondHex = second.toHex();
+    CHECK(std::string_view(firstHex.data()) == "#01AB0FFF");
+    CHECK(std::string_view(secondHex.data()) == "#FF00108E");
+    CHECK(firstHex.back() == '\0');
+    CHECK(secondHex.back() == '\0');
+    rgba roundTrip;
+    REQUIRE(rgba::fromString(firstHex.data(), roundTrip));
+    CHECK(roundTrip.r == first.r);
+    CHECK(roundTrip.g == first.g);
+    CHECK(roundTrip.b == first.b);
+    CHECK(roundTrip.a == first.a);
+}
+
 TEST_CASE("color resolver requires a live frame token") {
     StaticColor color(rgba{1, 2, 3, 4});
     ColorResolver resolver;

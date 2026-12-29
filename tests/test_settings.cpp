@@ -21,6 +21,9 @@ TEST_CASE("settings persist the active face and shared palette") {
     settings.setActiveFace("daily-driver", "tachometer");
     REQUIRE(settings.setUserColor(1, mg::graphics::rgba{1, 2, 3, 4}));
     REQUIRE(settings.save());
+    std::string saved;
+    REQUIRE(fs.readText("/multigauge/settings.json", saved, 4096));
+    CHECK(saved.find("#01020304") != std::string::npos);
 
     mg::graphics::UserPalette restoredPalette;
     mg::settings::Manager restored(fs, "/multigauge");
