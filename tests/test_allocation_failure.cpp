@@ -1,3 +1,5 @@
+#include <multigauge/container/GenerationalHandle.h>
+#include <multigauge/container/HandlePool.h>
 #include <multigauge/json/Json.h>
 #include <multigauge/text/TextBuffer.h>
 #include <multigauge/graphics/image/ImageDecoder.h>
@@ -5,14 +7,18 @@
 #include <cstdlib>
 #include <cstdio>
 #include <new>
+#include <memory>
 
 namespace {
 bool failLargeAllocation = false;
+int failAfter = -1;
 int liveAllocations = 0;
 int largeAllocations = 0;
 }
 
 void* operator new(std::size_t size) {
+    if (failAfter == 0) throw std::bad_alloc{};
+    if (failAfter > 0) --failAfter;
     if (size >= 4096) ++largeAllocations;
     if (failLargeAllocation && size >= 4096) throw std::bad_alloc{};
     if (void* memory = std::malloc(size ? size : 1)) {
@@ -29,7 +35,71 @@ void operator delete[](void* memory) noexcept { ::operator delete(memory); }
 void operator delete(void* memory, std::size_t) noexcept { ::operator delete(memory); }
 void operator delete[](void* memory, std::size_t) noexcept { ::operator delete(memory); }
 
+namespace {
+
+struct PoolValue {
+    explicit PoolValue(int number) : value(std::make_unique<int>(number)) {}
+    std::unique_ptr<int> value;
+};
+
+using PoolHandle = mg::GenerationalHandle<struct PoolTag>;
+using Pool = mg::HandlePool<PoolValue, PoolHandle>;
+
+bool poolInsertionFailures(bool reuse) {
+    int failures = 0;
+    for (int allocation = 0; allocation < 32; ++allocation) {
+        Pool pool;
+        PoolHandle survivor;
+        PoolHandle removed;
+        if (reuse) {
+            survivor = pool.emplace(10);
+            removed = pool.emplace(20);
+            if (!pool.remove(removed)) return false;
+        }
+        PoolHandle added;
+        failAfter = allocation;
+        try {
+            added = pool.emplace(30);
+        } catch (const std::bad_alloc&) {
+            ++failures;
+        }
+        failAfter = -1;
+
+        const bool inserted = added.valid();
+        if (!inserted) {
+            if (pool.size() != (reuse ? 1u : 0u)) return false;
+            if (pool.exists(removed)) return false;
+            if (reuse && (!pool.get(survivor) || *pool.get(survivor)->value != 10)) return false;
+            added = pool.emplace(30);
+        }
+        if (!added.valid() || pool.size() != (reuse ? 2u : 1u)) return false;
+        if (reuse && (added.slot() != removed.slot() || added == removed)) return false;
+        if (!pool.get(added) || *pool.get(added)->value != 30 || pool.exists(removed)) return false;
+        int sum = 0;
+        for (const auto& entry : pool) sum += *entry.value;
+        if (sum != (reuse ? 40 : 30)) return false;
+
+        failAfter = 0;
+        const bool removedAdded = pool.remove(added);
+        if (reuse && (!pool.get(survivor) || *pool.get(survivor)->value != 10)) {
+            failAfter = -1;
+            return false;
+        }
+        pool.clear();
+        failAfter = -1;
+        if (!removedAdded || !pool.empty() || pool.exists(added) || pool.exists(survivor)) return false;
+        if (inserted) return failures >= (reuse ? 1 : 4);
+    }
+    return false;
+}
+
+} // namespace
+
 int main() {
+    if (!poolInsertionFailures(false) || !poolInsertionFailures(true)) {
+        std::fprintf(stderr, "Handle pool insertion failure damaged membership or invalidation\n");
+        return 1;
+    }
     // Construct the fixture before injection. Small standard-library debug
     // bookkeeping is deliberately excluded: fail the owned input payload.
     const std::string input = "{\"text\":\"" + std::string(4096, 'x') + "\"}";
