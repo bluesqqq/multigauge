@@ -114,3 +114,9 @@ bool mg::io::FileSystem::makeDirectories(const std::string& path) {
 
     return true;
 }
+
+
+bool mg::io::FileSystem::listDirectoriesIfPresent(const std::string& path, std::vector<std::string>& outNames) {
+    if (listDirectories(path, outNames)) return true;
+    return !exists(path);
+}

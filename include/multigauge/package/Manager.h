@@ -104,8 +104,10 @@ public:
     Result removePackage(const std::string& packageId);
 
     //----------[ MAINTENANCE ]----------//
-    /// Rebuilds `library.json` from installed packages.
-    void rebuildLibrary() const;
+    /// Refreshes the installed package cache and attempts to persist the derived index.
+    /// @return True when the cache is ready, even if writing library.json fails.
+    /// @note A failed scan leaves any previous usable cache intact.
+    bool rebuildLibrary() const;
 
 private:
     struct PackageRecord {
@@ -116,7 +118,7 @@ private:
 
     static void sortCache(std::vector<PackageRecord>& cache);
     static void rebuildDisplayNames(std::vector<PackageRecord>& cache);
-    static std::vector<PackageRecord> readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot, const ResourcePolicy& policy);
+    std::vector<PackageRecord> readInstalledPackages(const std::vector<std::string>& packageIds) const;
 
     bool refreshCacheFromDisk() const;
     bool writeLibraryIndexFromCache() const;
