@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <type_traits>
 
 namespace mg::sensor {
 
@@ -30,6 +32,8 @@ bool str(json::Reader o, std::string_view k, std::string & v) {
 }
 
 Manager::Manager(io::FileSystem & fs, std::string root): fs_(fs), dataRoot_(std::move(root)) {}
+
+Manager::~Manager() { clearProviders(); }
 
 bool Manager::load() {
     if (registry_.providerCount() != 0) return false;
@@ -152,33 +156,37 @@ bool Manager::writeDocument(json::Writer & w) const {
     });
 }
 
-bool Manager::registerProvider(std::unique_ptr<Provider> p) {
-    if (!p || registry_.findProvider(p->id())) return false;
-    auto * c = providerConfig(p->id());
-    bool addedConfig = false;
-    if (!c) {
-        if (providers_.size() >= Registry::MaxProviders || !id(p->id()) || !id(p->type())) return false;
-        providers_.push_back({
-            std::string(p->id()),
-            std::string(p->type())
+bool Manager::registerProvider(std::unique_ptr<Provider> provider) {
+    if (!provider || !id(provider->id()) || !id(provider->type()) ||
+        registry_.findProvider(provider->id())) return false;
+
+    auto* config = providerConfig(provider->id());
+    std::optional<ProviderConfig> pendingConfig;
+    if (!config) {
+        if (providers_.size() >= Registry::MaxProviders) return false;
+        pendingConfig.emplace(ProviderConfig{
+            std::string(provider->id()),
+            std::string(provider->type())
         });
-        c = &providers_.back();
-        addedConfig = true;
-    }
-    if (c->type != p->type() || !p->loadConfiguration(c->config.root())) {
-        if (addedConfig) providers_.pop_back();
-        return false;
+        config = &*pendingConfig;
     }
 
-    ownedProviders_.push_back(std::move(p));
-    Provider& registered = *ownedProviders_.back();
-    if (!registry_.registerProvider(registered)) {
-        ownedProviders_.pop_back();
-        if (addedConfig) providers_.pop_back();
-        return false;
-    }
+    if (config->type != provider->type() || !config->config.root().isObject() ||
+        !provider->loadConfiguration(config->config.root()) ||
+        config->id != provider->id() || config->type != provider->type()) return false;
 
-    dirty_ = dirty_ || addedConfig;
+    // Prepare all allocating state before borrowing pointers in the registry.
+    // Both vector appends after successful registration move without throwing.
+    static_assert(std::is_nothrow_move_constructible_v<ProviderConfig>);
+    ownedProviders_.reserve(ownedProviders_.size() + 1);
+    if (pendingConfig) providers_.reserve(providers_.size() + 1);
+
+    if (!registry_.registerProvider(*provider)) return false;
+    ownedProviders_.push_back(std::move(provider));
+    if (pendingConfig) {
+        providers_.push_back(std::move(*pendingConfig));
+        dirty_ = true;
+    }
     return true;
 }
 
@@ -189,6 +197,11 @@ bool Manager::unregisterProvider(std::string_view i) {
     if (provider == ownedProviders_.end() || !registry_.unregisterProvider(i)) return false;
     ownedProviders_.erase(provider);
     return true;
+}
+
+void Manager::clearProviders() noexcept {
+    registry_.clear();
+    ownedProviders_.clear();
 }
 
 const Provider * Manager::findProvider(std::string_view i) const noexcept {
@@ -225,8 +238,7 @@ Result Manager::configureProvider(std::string_view i, json::Reader c) {
 Result Manager::providerConfiguration(std::string_view i) const {
     auto * c = providerConfig(i);
     if (!c) return Error("Provider configuration not found");
-    Result r;
-    r.ok = true;
+    Result r = OkObject();
     auto w = r.data.writer();
     const Provider * provider = registry_.findProvider(i);
     if (provider ? !provider->saveConfiguration(w) : !w.write(c->config.root())) return Error("Failed to copy provider configuration");

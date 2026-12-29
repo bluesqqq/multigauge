@@ -5,6 +5,7 @@
 #include <multigauge/package/Manager.h>
 #include <multigauge/gauge/elements/Graph.h>
 #include "MemoryFileSystem.h"
+#include "ProviderLifetimeFixture.h"
 
 namespace { int remaining = -1; bool cFailure = false; bool failLargePayload = false; }
 void* operator new(std::size_t n) {
@@ -32,6 +33,50 @@ extern "C" void* __wrap_realloc(void* p, std::size_t n) {
     return __real_realloc(p, n);
 }
 #endif
+#ifdef MG_WRAP_C_ALLOCATIONS
+namespace {
+
+// The default provider configuration owns a RapidJSON allocator, whose C
+// allocations are exercised here in addition to the C++ allocation sweep.
+bool providerConfigurationAllocationFailures() {
+    unsigned failures = 0;
+    for (int point = 0; point < 32; ++point) {
+        mg::test::MemoryFileSystem fs;
+        mg::test::ProviderProbe existingProbe, candidateProbe;
+        mg::sensor::Manager manager(fs, "/data");
+        if (!manager.load()) return false;
+        auto existing = std::make_unique<mg::test::ObservedProvider>(manager, existingProbe, "existing", "rpm");
+        const auto* existingView = existing.get();
+        if (!manager.registerProvider(std::move(existing))) return false;
+        auto candidate = std::make_unique<mg::test::ObservedProvider>(
+            manager, candidateProbe, "candidate-provider-identifier", "speed");
+        candidate->allocateOnLoad = true;
+
+        bool registered = false;
+        cFailure = true;
+        remaining = point;
+        try {
+            registered = manager.registerProvider(std::move(candidate));
+        } catch (const std::bad_alloc&) {}
+        remaining = -1;
+        cFailure = false;
+
+        if (registered) return failures > 0;
+        ++failures;
+        if (candidateProbe.destructions != 1 || !candidateProbe.unindexedBeforeDestruction ||
+            manager.findProvider("candidate-provider-identifier") ||
+            manager.providerConfiguration("candidate-provider-identifier").ok ||
+            manager.findProvider("existing") != existingView ||
+            manager.findSensor("existing", "rpm") != existingView->sensorAt(0)) return false;
+        if (!manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+            manager, candidateProbe, "candidate-provider-identifier", "speed"))) return false;
+    }
+    return false;
+}
+
+} // namespace
+#endif
+
 int main() {
     const std::string input = "{\"long property name\":[" + std::string(200, ' ') +
         "{\"text\":\"" + std::string(12000, 'x') + "\"},1,2,3]}";
@@ -56,6 +101,10 @@ int main() {
             if (!mg::json::parse(input).valid()) return 3;
         }
     }
+
+#ifdef MG_WRAP_C_ALLOCATIONS
+    if (!providerConfigurationAllocationFailures()) return 10;
+#endif
 
     // Package allocations may fail after disk mutation. Rebuild must preserve
     // the survivor and never expose an uncommitted candidate.

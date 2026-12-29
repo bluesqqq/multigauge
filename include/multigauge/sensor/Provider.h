@@ -10,6 +10,8 @@
 namespace mg::sensor {
 
 /// @brief Owns and refreshes a group of related sensors.
+/// @note Borrowed platform resources must outlive the provider. Registration,
+/// configuration, update and destruction are serialized by the owner.
 class Provider {
 public:
     /// @brief Destroys the provider and its owned sensors.
@@ -28,7 +30,7 @@ public:
     virtual std::string_view name() const noexcept = 0;
 
     /// @brief Returns the stable implementation type for persisted configuration.
-    /// @return The provider type; defaults to "custom".
+    /// @return Stable type for the provider lifetime; defaults to "custom".
     [[nodiscard]] virtual std::string_view type() const noexcept { return "custom"; }
 
     //----------[ UPDATE ]----------//
@@ -46,7 +48,8 @@ public:
 
     /// @brief Returns a borrowed sensor at an index.
     /// @param index The zero-based sensor index.
-    /// @return The sensor, or nullptr when index is out of range.
+    /// @return The borrowed sensor, or nullptr when index is out of range.
+    /// Valid until provider reconfiguration or destruction. Updates retain the sensor set.
     [[nodiscard]]
     virtual const Sensor* sensorAt(std::size_t index) const noexcept = 0;
 

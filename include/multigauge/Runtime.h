@@ -62,8 +62,9 @@ public:
     //----------[ LIFECYCLE ]----------//
 
     [[nodiscard]] bool init();
-    /// Releases the managers. Stop active recordings explicitly before shutdown
-    /// to write the final duration and check for storage errors.
+    /// Releases session managers and registered sensor providers. Quiesce external
+    /// borrowers first. Stop active recordings explicitly before shutdown to
+    /// write the final duration and check for storage errors.
     void shutdown();
     [[nodiscard]] bool initialized() const noexcept;
     void frame();

@@ -26,8 +26,14 @@ struct ProviderConfig {
 /// @brief Coordinates sensor providers, values, bindings, and persistence.
 class Manager {
 public:
-    /// @brief Creates the sensor system. The supplied filesystem and its configured
+    /// @brief Creates the sensor system, borrowing the filesystem for its lifetime.
     explicit Manager(io::FileSystem& fs, std::string dataRoot);
+    ~Manager();
+
+    Manager(const Manager&) = delete;
+    Manager& operator=(const Manager&) = delete;
+    Manager(Manager&&) = delete;
+    Manager& operator=(Manager&&) = delete;
 
     //----------[ PERSISTENCE ]----------//
 
@@ -42,7 +48,9 @@ public:
     //----------[ PROVIDERS ]----------//
 
     /// @brief Takes ownership of a provider and applies its saved configuration.
-    /// @param provider The provider to register. Ownership is retained only on success.
+    /// @param provider Transfers ownership of the candidate, even on failure.
+    /// @note A rejected candidate is destroyed. An allocation or configuration
+    /// exception may propagate; existing registrations and definitions remain intact.
     /// @return True when the provider is configured and registered.
     [[nodiscard]] bool registerProvider(std::unique_ptr<Provider> provider);
 
@@ -51,15 +59,22 @@ public:
     /// @return True when a registered provider was removed.
     [[nodiscard]] bool unregisterProvider(std::string_view providerId);
 
+    /// @brief Ends every registration before destroying the owned providers.
+    /// Retains stored provider definitions and bindings. Call on the owner thread
+    /// after external borrowers have stopped using them. Repeated calls are safe.
+    void clearProviders() noexcept;
+
     /// @brief Finds a registered provider by identifier.
     /// @param providerId The stable provider identifier.
     /// @return The borrowed provider, or nullptr when it is not registered.
+    /// The pointer expires on unregister, clearProviders() or manager destruction.
     [[nodiscard]] const Provider* findProvider(std::string_view providerId) const noexcept;
 
     /// @brief Finds a sensor supplied by a registered provider.
     /// @param providerId The stable provider identifier.
     /// @param sensorId The stable sensor identifier.
     /// @return The borrowed sensor, or nullptr when it is not available.
+    /// Reacquire after any provider configuration attempt or registration change.
     [[nodiscard]] const Sensor* findSensor(std::string_view providerId, std::string_view sensorId) const noexcept;
 
     /// @brief Applies and persists a provider configuration.

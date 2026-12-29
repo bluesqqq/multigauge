@@ -9,7 +9,10 @@
 
 namespace mg::sensor {
 
-/// @brief Fixed-capacity index of registered providers and sensors.
+/// @brief Fixed-capacity borrowed index of registered providers and sensors.
+/// @note Provider identities stay valid until unregister or clear. Indexed
+/// sensors stay valid between configuration operations; reindex after
+/// configuration before using borrowed sensor entries again.
 class Registry {
 public:
     static constexpr std::size_t MaxProviders = 8;

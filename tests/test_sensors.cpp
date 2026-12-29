@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include "MemoryFileSystem.h"
+#include "ProviderLifetimeFixture.h"
+#include <multigauge/Runtime.h>
 #include <multigauge/sensor/Manager.h>
 #include <multigauge/value/ValueRegistry.h>
 
@@ -130,6 +132,122 @@ TEST_CASE("sensor manager owns registered provider lifetimes") {
     REQUIRE(manager.unregisterProvider("aux-main"));
     CHECK(destructionCount == 1);
     CHECK(manager.findProvider("aux-main") == nullptr);
+}
+
+TEST_CASE("failed registration consumes candidates and preserves existing provider definitions") {
+    MemoryFileSystem fs;
+    mg::test::ProviderProbe first, rejected;
+    mg::sensor::Manager manager(fs, "/telemetry");
+    REQUIRE(manager.load());
+    auto original = std::make_unique<mg::test::ObservedProvider>(manager, first, "first", "rpm");
+    const auto* originalView = original.get();
+    REQUIRE(manager.registerProvider(std::move(original)));
+    const auto config = mg::json::parse(R"({"mode":7})");
+    REQUIRE(manager.configureProvider("first", config.root()).ok);
+    REQUIRE(manager.save());
+    const auto saved = fs.files.at("/telemetry/sensors.json");
+
+    CHECK_FALSE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+        manager, rejected, "first", "other")));
+    CHECK_FALSE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+        manager, rejected, "duplicate-sensor", "rpm")));
+    auto badConfig = std::make_unique<mg::test::ObservedProvider>(
+        manager, rejected, "rejected-config", "speed");
+    badConfig->rejectConfiguration = true;
+    CHECK_FALSE(manager.registerProvider(std::move(badConfig)));
+    CHECK(rejected.destructions == 3);
+    CHECK(rejected.unindexedBeforeDestruction);
+    CHECK(first.destructions == 0);
+    CHECK(manager.findProvider("first") == originalView);
+    CHECK(manager.findSensor("first", "rpm") == originalView->sensorAt(0));
+    CHECK_FALSE(manager.providerConfiguration("duplicate-sensor").ok);
+    CHECK_FALSE(manager.providerConfiguration("rejected-config").ok);
+    REQUIRE(manager.save());
+    CHECK(fs.files.at("/telemetry/sensors.json") == saved);
+
+    REQUIRE(manager.unregisterProvider("first"));
+    CHECK(first.destructions == 1);
+    CHECK(first.unindexedBeforeDestruction);
+    CHECK(manager.findProvider("first") == nullptr);
+    const auto kept = manager.providerConfiguration("first");
+    std::int64_t mode = 0;
+    REQUIRE(kept.ok);
+    REQUIRE(kept.data.root().member("mode").read(mode));
+    CHECK(mode == 7);
+
+    CHECK_FALSE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+        manager, rejected, "first", "rpm", "different-type")));
+    auto rejectedStored = std::make_unique<mg::test::ObservedProvider>(
+        manager, rejected, "first", "rpm");
+    rejectedStored->rejectConfiguration = true;
+    CHECK_FALSE(manager.registerProvider(std::move(rejectedStored)));
+    CHECK(rejected.destructions == 5);
+    auto retry = std::make_unique<mg::test::ObservedProvider>(manager, first, "first", "rpm");
+    const auto* retryView = retry.get();
+    REQUIRE(manager.registerProvider(std::move(retry)));
+    CHECK(retryView->mode == 7);
+    manager.clearProviders();
+    manager.clearProviders();
+    CHECK(first.destructions == 2);
+    CHECK(first.unindexedBeforeDestruction);
+    CHECK(first.destroyedWithDependency);
+    CHECK(manager.providerConfiguration("first").ok);
+}
+
+TEST_CASE("sensor manager destruction ends all borrowed indexes before providers") {
+    MemoryFileSystem fs;
+    mg::test::ProviderProbe first, second;
+    {
+        mg::sensor::Manager manager(fs, "/telemetry");
+        REQUIRE(manager.load());
+        REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+            manager, first, "first", "rpm")));
+        REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+            manager, second, "second", "speed")));
+        CHECK(first.destructions == 0);
+        CHECK(second.destructions == 0);
+    }
+    first.dependencyAlive = second.dependencyAlive = false;
+    CHECK(first.destructions == 1);
+    CHECK(second.destructions == 1);
+    CHECK(first.unindexedBeforeDestruction);
+    CHECK(second.unindexedBeforeDestruction);
+    CHECK(first.destroyedWithDependency);
+    CHECK(second.destroyedWithDependency);
+}
+
+TEST_CASE("runtime shutdown releases registered providers and allows configuration reuse") {
+    class Clock final : public mg::io::Time {
+    public:
+        std::chrono::microseconds elapsed() const override { return {}; }
+    } clock;
+    MemoryFileSystem fs;
+    mg::test::ProviderProbe probe;
+    {
+        mg::Runtime runtime(fs, clock);
+        REQUIRE(runtime.init());
+        auto& manager = runtime.sensors();
+        REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+            manager, probe, "first", "rpm")));
+        const auto config = mg::json::parse(R"({"mode":23})");
+        REQUIRE(manager.configureProvider("first", config.root()).ok);
+        REQUIRE(manager.save());
+        runtime.shutdown();
+        runtime.shutdown();
+        CHECK(probe.destructions == 1);
+        CHECK(manager.findProvider("first") == nullptr);
+        CHECK(manager.findSensor("first", "rpm") == nullptr);
+        CHECK(manager.providerConfiguration("first").ok);
+
+        REQUIRE(runtime.init());
+        auto restored = std::make_unique<mg::test::ObservedProvider>(manager, probe, "first", "rpm");
+        const auto* view = restored.get();
+        REQUIRE(manager.registerProvider(std::move(restored)));
+        CHECK(view->mode == 23);
+    }
+    CHECK(probe.destructions == 2);
+    CHECK(probe.unindexedBeforeDestruction);
+    CHECK(probe.destroyedWithDependency);
 }
 
 TEST_CASE("sensor manager rejects malformed state without replacing current state") {

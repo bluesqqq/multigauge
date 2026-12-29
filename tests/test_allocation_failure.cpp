@@ -1,4 +1,6 @@
 #include "ClayTestContext.h"
+#include "MemoryFileSystem.h"
+#include "ProviderLifetimeFixture.h"
 #include <multigauge/gauge/GaugeFace.h>
 #include <multigauge/container/GenerationalHandle.h>
 #include <multigauge/container/HandlePool.h>
@@ -70,6 +72,68 @@ bool clayConstructionFailure() {
            Clay_GetMaxMeasureTextCacheWordCount() == 16;
 }
 
+bool providerRegistrationFailures(bool storedConfig) {
+    constexpr auto candidateId = "candidate-provider-identifier";
+    constexpr auto survivorId = "surviving-provider-identifier";
+    unsigned failures = 0;
+    for (int allocation = 0; allocation < 32; ++allocation) {
+        mg::test::MemoryFileSystem fs;
+        if (storedConfig && !fs.writeText("/telemetry/sensors.json",
+            R"({"version":1,"userValues":[],"providers":[{"id":"candidate-provider-identifier","type":"observed-provider-type","enabled":true,"config":{"mode":42}}],"bindings":[]})")) return false;
+
+        mg::test::ProviderProbe surviving, candidateProbe;
+        mg::sensor::Manager manager(fs, "/telemetry");
+        if (!manager.load()) return false;
+        auto survivor = std::make_unique<mg::test::ObservedProvider>(manager, surviving, survivorId, "rpm");
+        const auto* survivorView = survivor.get();
+        if (!manager.registerProvider(std::move(survivor)) || !manager.save()) return false;
+        const auto saved = fs.files.at("/telemetry/sensors.json");
+
+        auto candidate = std::make_unique<mg::test::ObservedProvider>(manager, candidateProbe, candidateId, "speed");
+        candidate->allocateOnLoad = true;
+        bool registered = false;
+        failAfter = allocation;
+        try {
+            registered = manager.registerProvider(std::move(candidate));
+        } catch (const std::bad_alloc&) {}
+        failAfter = -1;
+
+        if (!registered) {
+            ++failures;
+            if (candidateProbe.destructions != 1 || !candidateProbe.unindexedBeforeDestruction ||
+                manager.findProvider(candidateId) || manager.findSensor(candidateId, "speed") ||
+                manager.findProvider(survivorId) != survivorView ||
+                manager.findSensor(survivorId, "rpm") != survivorView->sensorAt(0) ||
+                surviving.destructions != 0) return false;
+            const auto config = manager.providerConfiguration(candidateId);
+            if (config.ok != storedConfig) return false;
+            if (storedConfig) {
+                std::int64_t mode = 0;
+                if (!config.data.root().member("mode").read(mode) || mode != 42) return false;
+            }
+            if (!manager.save() || fs.files.at("/telemetry/sensors.json") != saved) return false;
+
+            auto retry = std::make_unique<mg::test::ObservedProvider>(manager, candidateProbe, candidateId, "speed");
+            retry->allocateOnLoad = true;
+            const auto* retryView = retry.get();
+            if (!manager.registerProvider(std::move(retry)) || retryView->mode != (storedConfig ? 42 : 0)) return false;
+        }
+
+        if (!manager.findProvider(candidateId) || !manager.findSensor(candidateId, "speed") ||
+            !manager.providerConfiguration(candidateId).ok) return false;
+        failAfter = 0;
+        const bool removed = manager.unregisterProvider(candidateId);
+        manager.clearProviders();
+        failAfter = -1;
+        if (!removed || candidateProbe.destructions != (registered ? 1u : 2u) ||
+            !candidateProbe.unindexedBeforeDestruction || surviving.destructions != 1 ||
+            !surviving.unindexedBeforeDestruction || manager.findProvider(survivorId) ||
+            !manager.providerConfiguration(candidateId).ok) return false;
+        if (registered) return failures >= (storedConfig ? 2u : 5u);
+    }
+    return false;
+}
+
 bool poolInsertionFailures(bool reuse) {
     int failures = 0;
     for (int allocation = 0; allocation < 32; ++allocation) {
@@ -128,6 +192,10 @@ int main() {
     if (std::string_view(text.data()) != "#010AFF00") return 1;
     if (!clayConstructionFailure()) {
         std::fprintf(stderr, "Clay context was not restored after face construction failure\n");
+        return 1;
+    }
+    if (!providerRegistrationFailures(false) || !providerRegistrationFailures(true)) {
+        std::fprintf(stderr, "Provider registration failure damaged owned or persisted state\n");
         return 1;
     }
     if (!poolInsertionFailures(false) || !poolInsertionFailures(true)) {
