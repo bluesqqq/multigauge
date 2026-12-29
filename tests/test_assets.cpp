@@ -34,7 +34,7 @@ TEST_CASE("package metadata is optional except for name") {
         mg::package::Manager packages(fs, "/data");
         REQUIRE(packages.importPackage(entry.json).ok);
         mg::package::Manager restarted(fs, "/data");
-        restarted.rebuildLibrary();
+        REQUIRE(restarted.rebuildLibrary());
         REQUIRE(restarted.exportPackage("metadata").ok);
         std::vector<mg::PackageSummary> summaries;
         REQUIRE(restarted.listPackages(summaries));
@@ -73,7 +73,7 @@ TEST_CASE("package summary descriptions refresh on import rebuild and removal") 
     CHECK(summaries.front().description == "first");
     REQUIRE(fs.writeText("/data/packages/metadata/manifest.json",
         R"({"name":"Metadata","author":"A","description":"changed","faces":[{"id":"face","name":"Face"}],"assets":[]})"));
-    packages.rebuildLibrary();
+    REQUIRE(packages.rebuildLibrary());
     REQUIRE(packages.listPackages(summaries));
     REQUIRE(summaries.size() == 1);
     CHECK(summaries.front().description == "changed");
@@ -169,7 +169,7 @@ TEST_CASE("package installation rollback preserves committed data and retries ab
         CHECK_FALSE(manager.importPackage(input).ok);
         fs.writeBudget.reset(); fs.failFlush = fs.failClose = fs.failRename = fs.failRemove = false;
         mg::package::Manager reboot(fs, "/data");
-        reboot.rebuildLibrary();
+        REQUIRE(reboot.rebuildLibrary());
         CHECK(reboot.exportPackage("safe").ok);
         for (const auto& [path, bytes] : original) {
             if (path != "/data/library.json") CHECK(fs.files.at(path) == bytes);
@@ -184,7 +184,7 @@ TEST_CASE("startup removes only marked uncommitted installs and reserves all occ
     REQUIRE(fs.writeText("/data/packages/orphan/faces/face.json", "{}"));
     REQUIRE(fs.writeText("/data/packages/occupied/keep", "legacy data"));
     mg::package::Manager manager(fs, "/data");
-    manager.rebuildLibrary();
+    REQUIRE(manager.rebuildLibrary());
     CHECK_FALSE(fs.exists("/data/packages/orphan"));
     CHECK(fs.exists("/data/packages/occupied/keep"));
     REQUIRE(manager.importPackage(R"({"name":"Occupied","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
@@ -273,7 +273,7 @@ TEST_CASE("every persisted installation checkpoint reconstructs as absent or ful
     for (auto& image : images) {
         const bool published = image.exists("/data/packages/checkpoint-2/manifest.json");
         mg::package::Manager restarted(image, "/data");
-        restarted.rebuildLibrary();
+        REQUIRE(restarted.rebuildLibrary());
         REQUIRE(restarted.exportPackage("checkpoint").ok);
         CHECK(restarted.exportPackage("checkpoint-2").ok == published);
         if (published) {
@@ -300,7 +300,7 @@ TEST_CASE("a late publication error cannot roll back an already visible manifest
     REQUIRE(manager.importPackage(R"({"name":"Late","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
     fs.failRenameAfterCommit = false;
     mg::package::Manager restarted(fs, "/data");
-    restarted.rebuildLibrary();
+    REQUIRE(restarted.rebuildLibrary());
     CHECK(restarted.exportPackage("late").ok);
 }
 

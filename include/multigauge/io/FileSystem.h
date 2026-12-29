@@ -113,6 +113,11 @@ class FileSystem {
         /// @brief Lists the directories under a path.
         /// @note Returns immediate child names, not full paths. Clears output on failure.
         virtual bool listDirectories(const std::string& path, std::vector<std::string>& outNames) = 0;
+        /// @brief Lists child directories, treating a missing directory as empty.
+        /// @note Returns false on enumeration errors and clears output on failure.
+        /// The default relies on exists(); backends whose exists() can hide I/O
+        /// errors override this operation to distinguish absence from failure.
+        virtual bool listDirectoriesIfPresent(const std::string& path, std::vector<std::string>& outNames);
 
         /// @brief Lists the files under a path.
         /// @note Returns immediate child names, not full paths. Clears output on failure.

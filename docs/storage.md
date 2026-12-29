@@ -4,6 +4,10 @@ Package summaries include the manifest description alongside name and author.
 The manager retains this metadata rather than rereading manifests for list views.
 Import, removal and `rebuildLibrary()` refresh the cache; callers that deliberately
 modify installed files outside the manager must rebuild before using summaries.
+A missing package directory is an empty library. Rebuild returns false if an
+existing directory cannot be enumerated, preserving the previous usable cache.
+Individual invalid manifests are skipped, and index persistence is best effort.
+Runtime initialization requires a successful cache rebuild.
 This does not change manifest, library-index or export JSON formats.
 
 Multigauge stores runtime data below an implementation-selected data root:

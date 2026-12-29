@@ -68,7 +68,7 @@ int main() {
         remaining = point;
         try { (void)manager.importPackage(package); } catch (const std::bad_alloc&) {}
         remaining = -1;
-        manager.rebuildLibrary();
+        if (!manager.rebuildLibrary()) return 5;
         if (!manager.exportPackage("survivor").ok) return 5;
     }
     mg::gauge::Graph graph;

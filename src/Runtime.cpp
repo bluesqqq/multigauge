@@ -37,7 +37,11 @@ bool Runtime::init() {
     }
 
     packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, resources_);
-    packages_->rebuildLibrary();
+    if (!packages_->rebuildLibrary()) {
+        LOG_ERROR(TAG, "Failed to initialize package cache.");
+        shutdown();
+        return false;
+    }
 
     if (!settings_.load(userPalette_)) return false;
     if (!sensors_.load()) return false;

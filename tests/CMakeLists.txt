@@ -2,6 +2,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_main.cpp
   test_file_system.cpp
   test_handle_pool.cpp
+  test_package_cache.cpp
   test_recording_manager.cpp
   test_recording_reader.cpp
   test_json.cpp

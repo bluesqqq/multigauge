@@ -238,26 +238,30 @@ std::string uniqueSlug(const std::string& name, std::vector<std::string>& usedId
     return candidate;
 }
 
-std::vector<std::string> readPackageDirectories(io::FileSystem& fs, const std::string& root) {
-    std::vector<std::string> out;
-    fs.listDirectories(root, out);
-    return out;
-}
-
 } // namespace
 
 Manager::Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy) : policy_(policy), fs(fs), dataRoot(std::move(dataRoot)) {}
 
-std::vector<Manager::PackageRecord> Manager::readInstalledPackages(io::FileSystem& fs, std::string_view dataRoot, const ResourcePolicy& policy) {
+std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::vector<std::string>& packageIds) const {
     std::vector<PackageRecord> installedPackages;
-    for (const auto& packageId : readPackageDirectories(fs, paths::packagesRootPath(dataRoot))) {
+    for (const auto& packageId : packageIds) {
         if (!utils::isSafeId(packageId)) {
             LOG_WARN(TAG, "rebuildLibrary: skipping unsafe package id %s", packageId.c_str());
             continue;
         }
 
+        const auto root = paths::packagePath(dataRoot, packageId);
+        const auto marker = paths::joinPath(root, ".installing");
+        if (fs.exists(marker)) {
+            if (!fs.exists(paths::manifestPath(dataRoot, packageId))) {
+                (void)removeTree(fs, root, true);
+                continue;
+            }
+            (void)fs.remove(marker);
+        }
+
         json::Document manifest;
-        if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy.maxDocumentBytes, policy.maxJsonDepth) || !manifest.root().isObject()) {
+        if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !manifest.root().isObject()) {
             LOG_WARN(TAG, "rebuildLibrary: skipping invalid manifest for %s", packageId.c_str());
             continue;
         }
@@ -322,16 +326,16 @@ void Manager::rebuildDisplayNames(std::vector<PackageRecord>& cache) {
 
 bool Manager::refreshCacheFromDisk() const {
     LOG_INFO(TAG, "refreshCacheFromDisk: scanning installed manifests");
-    for (const auto& id : readPackageDirectories(fs, paths::packagesRootPath(dataRoot))) {
-        if (!utils::isSafeId(id)) continue;
-        const auto root = paths::packagePath(dataRoot, id);
-        const auto marker = paths::joinPath(root, ".installing");
-        if (!fs.exists(marker)) continue;
-        if (fs.exists(paths::manifestPath(dataRoot, id))) (void)fs.remove(marker);
-        else (void)removeTree(fs, root, true);
+    const auto root = paths::packagesRootPath(dataRoot);
+    std::vector<std::string> packageIds;
+    if (!fs.listDirectoriesIfPresent(root, packageIds)) {
+        LOG_WARN(TAG, "refreshCacheFromDisk: cannot enumerate package storage");
+        return false;
     }
-    cache = readInstalledPackages(fs, dataRoot, policy_);
-    rebuildDisplayNames(cache);
+
+    auto nextCache = readInstalledPackages(packageIds);
+    rebuildDisplayNames(nextCache);
+    cache.swap(nextCache);
     cacheReady = true;
     LOG_INFO(TAG, "refreshCacheFromDisk: cached %u packages", static_cast<unsigned>(cache.size()));
     return true;
@@ -565,8 +569,8 @@ Result Manager::importPackage(json::Reader input) {
     (void)getStringMember(input, "author", packageAuthor);
     (void)getStringMember(input, "description", packageDescription);
 
-    if (!cacheReady) {
-        (void)refreshCacheFromDisk();
+    if (!cacheReady && !refreshCacheFromDisk()) {
+        return Error("Cannot read installed package cache");
     }
 
     std::vector<std::string> usedPackageIds;
@@ -794,8 +798,8 @@ Result Manager::removePackage(const std::string& packageId) {
         return Error("Package not found");
     }
 
-    if (!cacheReady) {
-        (void)refreshCacheFromDisk();
+    if (!cacheReady && !refreshCacheFromDisk()) {
+        return Error("Cannot read installed package cache");
     }
 
     if (!removeTree(fs, packageRoot)) {
@@ -816,10 +820,15 @@ Result Manager::removePackage(const std::string& packageId) {
     return OkObject();
 }
 
-void Manager::rebuildLibrary() const {
+bool Manager::rebuildLibrary() const {
     LOG_INFO(TAG, "rebuildLibrary: full rescan");
-    (void)refreshCacheFromDisk();
-    (void)writeLibraryIndexFromCache();
+    if (!refreshCacheFromDisk()) return false;
+    try {
+        if (!writeLibraryIndexFromCache()) LOG_WARN(TAG, "Index update deferred until rebuild");
+    } catch (const std::bad_alloc&) {
+        LOG_WARN(TAG, "Index update deferred until rebuild");
+    }
+    return true;
 }
 
 } // namespace mg::package
