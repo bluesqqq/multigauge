@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include "ClayTestContext.h"
 
 #include <multigauge/editor/Manager.h>
 #include <multigauge/editor/Editor.h>
@@ -473,6 +474,58 @@ TEST_CASE("floating children with grow sizing share their padded parent's bounds
     CHECK(context.roundedRects[1].y == context.roundedRects[0].y);
     CHECK(context.roundedRects[1].width == context.roundedRects[0].width);
     CHECK(context.roundedRects[1].height == context.roundedRects[0].height);
+}
+
+TEST_CASE("interleaved faces restore the previous Clay context and retain independent layout policies") {
+    mg::test::ClayTestContext external;
+    REQUIRE(external.context);
+    const auto smallDocument = mg::json::parse(R"({
+        "layout":{"padding":{"left":10,"right":10,"top":10,"bottom":10}},
+        "children":[{"type":"rectangle","layout":{"width":{"mode":"percent","value":1},"height":{"mode":"percent","value":1}},"paint":{"fill":"#FF0000FF"},"radius":8}]
+    })");
+    const auto largeDocument = mg::json::parse(R"({
+        "children":[{"type":"rectangle","layout":{"width":{"mode":"percent","value":1},"height":{"mode":"percent","value":1}},"paint":{"fill":"#00FF00FF"},"radius":8}]
+    })");
+    mg::ResourcePolicy smallPolicy;
+    smallPolicy.maxElements = 8;
+    mg::ResourcePolicy largePolicy;
+    largePolicy.maxElements = 32;
+
+    mg::gauge::GaugeFace small(smallPolicy);
+    CHECK(Clay_GetCurrentContext() == external.context);
+    REQUIRE(small.load(smallDocument.root()));
+
+    RecordingGraphicsContext context;
+    REQUIRE(context.resize(250, 240));
+    mg::graphics::Graphics graphics(context);
+    mg::graphics::ColorFrame colorFrame;
+    mg::graphics::UserPalette palette;
+    colorFrame.refresh({}, palette);
+    graphics.beginFrame(colorFrame);
+    const auto checkFace = [&](mg::gauge::GaugeFace& face, int width, int height) {
+        context.roundedRects.clear();
+        face.update(std::chrono::milliseconds(16));
+        CHECK(Clay_GetCurrentContext() == external.context);
+        face.layout(graphics);
+        CHECK(Clay_GetCurrentContext() == external.context);
+        face.draw(graphics);
+        REQUIRE(context.roundedRects.size() == 1);
+        CHECK(context.roundedRects.front().width == width);
+        CHECK(context.roundedRects.front().height == height);
+    };
+    {
+        mg::gauge::GaugeFace large(largePolicy);
+        CHECK(Clay_GetCurrentContext() == external.context);
+        REQUIRE(large.load(largeDocument.root()));
+        checkFace(small, 230, 220);
+        checkFace(large, 250, 240);
+        checkFace(small, 230, 220);
+    }
+    CHECK(Clay_GetCurrentContext() == external.context);
+    CHECK(Clay_GetMaxElementCount() == 8);
+    CHECK(Clay_GetMaxMeasureTextCacheWordCount() == 16);
+    checkFace(small, 230, 220);
+    graphics.endFrame();
 }
 
 TEST_CASE("gauge registry exposes radial element metadata") {

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <new>
 
 #include <multigauge/gauge/elements/FrameElement.h>
 
@@ -18,6 +19,23 @@
 namespace mg::gauge {
 
 namespace {
+
+// Clay has one process-wide current context. Face operations are serialized
+// by the caller, and each operation restores the prior selection.
+class ScopedClayContext {
+public:
+    explicit ScopedClayContext(Clay_Context* context) noexcept
+        : previous_(Clay_GetCurrentContext()) {
+        Clay_SetCurrentContext(context);
+    }
+    ~ScopedClayContext() { Clay_SetCurrentContext(previous_); }
+
+    ScopedClayContext(const ScopedClayContext&) = delete;
+    ScopedClayContext& operator=(const ScopedClayContext&) = delete;
+
+private:
+    Clay_Context* previous_;
+};
 
 bool checkChildren(json::Reader children, const ResourcePolicy& policy, std::size_t depth, std::size_t& count, const char*& error);
 struct TreeCheck { const ResourcePolicy& policy; std::size_t depth; std::size_t& count; const char*& error; };
@@ -196,9 +214,8 @@ GaugeFace::GaugeFace(ResourcePolicy policy) : policy_(policy), nodes_(nextNodeGe
             static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max() - 1)) +
         1;
 
-    // Clay keeps a process-global current context. Clear any previously
-    // destroyed face before configuring defaults for this new instance.
-    Clay_SetCurrentContext(nullptr);
+    // Configure defaults with no active context so another face is untouched.
+    const ScopedClayContext contextScope(nullptr);
     Clay_SetMaxElementCount(static_cast<std::int32_t>(cappedElements));
     // Clay's internal hash tables require a non-zero text cache capacity even
     // when this prototype does not declare text elements yet.
@@ -208,6 +225,7 @@ GaugeFace::GaugeFace(ResourcePolicy policy) : policy_(policy), nodes_(nextNodeGe
     const Clay_Arena arena =
         Clay_CreateArenaWithCapacityAndMemory(clayMemory_.size(), clayMemory_.data());
     clayContext_ = Clay_Initialize(arena, {0.0f, 0.0f}, {});
+    if (!clayContext_) throw std::bad_alloc{};
 }
 
 GaugeFace::~GaugeFace() {
@@ -363,7 +381,7 @@ bool GaugeFace::save(json::Writer& writer) const {
 
 void GaugeFace::update(std::chrono::microseconds delta) {
     if (clayContext_) {
-        Clay_SetCurrentContext(static_cast<Clay_Context*>(clayContext_));
+        const ScopedClayContext contextScope(static_cast<Clay_Context*>(clayContext_));
         Clay_UpdateScrollContainers(false,
                                     {0.0f, 0.0f},
                                     static_cast<float>(delta.count()) / 1'000'000.0f);
@@ -599,7 +617,7 @@ void GaugeFace::layout(::mg::graphics::Graphics& graphics) {
     const Rect<int> screen = graphics.getScreenBounds();
     if (!clayContext_) return;
 
-    Clay_SetCurrentContext(static_cast<Clay_Context*>(clayContext_));
+    const ScopedClayContext contextScope(static_cast<Clay_Context*>(clayContext_));
     Clay_SetLayoutDimensions({static_cast<float>(screen.width), static_cast<float>(screen.height)});
     Clay_BeginLayout();
 

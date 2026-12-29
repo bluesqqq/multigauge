@@ -24,6 +24,8 @@ class AssetManager;
 namespace gauge {
 
 /// @brief Owns an element tree, layout state, and rendering lifecycle.
+/// @note Face construction, destruction, layout and update must be serialized process-wide
+/// because Clay uses one current context. Each operation restores the prior context.
 class GaugeFace : public ::mg::PropertyObject {
     MG_EDITOR_NAME("New Gauge Face")
 
