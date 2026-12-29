@@ -57,6 +57,11 @@ Hosts own persistence and publish defaults between frames. Explicit ValueView
 unit indices and EmbeddedText `=unitIndex` overrides retain their semantics;
 unit registry order is not a serialized identifier. See `docs/storage.md`.
 
+The sensor manager exclusively owns registered providers and removes their
+borrowed index entries before destruction. Provider definitions and bindings
+remain available after unregister/clear. Reacquire borrowed sensor pointers
+after configuration; platform dependencies must outlive providers.
+
 Sensor `sampleInfo()` is an owner-thread metadata view of the selected binding.
 It reuses sequence/last-sample tracking; it does not change sensor persistence
 or claim hardware acquisition timestamps. Ports snapshot it before crossing tasks.

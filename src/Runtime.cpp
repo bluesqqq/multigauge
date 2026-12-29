@@ -73,6 +73,7 @@ void Runtime::shutdown() {
     navigation_.reset();
     contexts_.reset();
     packages_.reset();
+    sensors_.clearProviders();
     initialized_ = false;
     lastElapsed_ = {};
 }

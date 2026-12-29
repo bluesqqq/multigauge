@@ -225,7 +225,7 @@ bool Registry::unregisterProvider(std::string_view providerId) noexcept {
     for (std::size_t index = providerIndex + 1; index < providerCount_; ++index) {
         providers_[index - 1] = providers_[index];
     }
-    --providerCount_;
+    providers_[--providerCount_] = {};
 
     std::size_t nextSensorIndex = 0;
     for (std::size_t index = 0; index < sensorCount_; ++index) {
@@ -236,11 +236,16 @@ bool Registry::unregisterProvider(std::string_view providerId) noexcept {
         sensors_[nextSensorIndex++] = sensors_[index];
     }
 
+    for (std::size_t index = nextSensorIndex; index < sensorCount_; ++index) {
+        sensors_[index] = {};
+    }
     sensorCount_ = nextSensorIndex;
     return true;
 }
 
 void Registry::clear() noexcept {
+    providers_.fill({});
+    sensors_.fill({});
     providerCount_ = 0;
     sensorCount_ = 0;
 }
