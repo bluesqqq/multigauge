@@ -11,10 +11,11 @@ Context::Context(
     graphics::GraphicsContext& graphicsContext,
     io::FileSystem& fs,
     std::string dataRoot,
-    const graphics::UserPalette& userPalette
+    const graphics::UserPalette& userPalette,
+    io::Logger* logger
 ) : graphicsContext_(&graphicsContext),
     graphics_(graphicsContext),
-    assets_(fs, std::move(dataRoot)),
+    assets_(fs, std::move(dataRoot), logger),
     userPalette_(&userPalette) {}
 
 Context::~Context() = default;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <multigauge/graphics/colors/rgba.h>
-#include <multigauge/io/Log.h>
+#include <multigauge/io/Logger.h>
 #include <multigauge/utils/Binary.h>
 
 #include "lodepng.h"
@@ -72,7 +72,8 @@ inline ImageType detectImageType(const uint8_t* data, size_t size) {
 bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out);
 /// Additional caller-selected decoded-pixel budget. The three-argument overload
 /// retains the portable default; formats are checked before allocating pixels.
-bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels);
+/// The optional logger is borrowed for this call only.
+bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels, io::Logger* logger = nullptr);
 
 inline bool checkedImagePixels(std::uint64_t width, std::uint64_t height, size_t maxPixels, size_t& count) {
     if (!width || !height || width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max()) return false;
@@ -89,37 +90,37 @@ static inline bool canDecodeBMP(const uint8_t* data, size_t size) {
     return data[0] == 'B' && data[1] == 'M';
 }
 
-static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
+static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels, io::Logger* logger = nullptr) {
     out = ImageInfo{};
 
     if (!canDecodeBMP(data, size)) {
-        LOG_ERROR("BMP", "Data is not a BMP.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Data is not a BMP.");
         return false;
     }
 
     // BITMAPFILEHEADER
     uint32_t pixelOffset = 0;
     if (!read_u32(data, size, 10, pixelOffset)) {
-        LOG_ERROR("BMP", "Truncated BMP header.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Truncated BMP header.");
         return false;
     }
     if (pixelOffset >= size) {
-        LOG_ERROR("BMP", "Pixel offset out of range.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Pixel offset out of range.");
         return false;
     }
 
     // DIB header size
     uint32_t dibSize = 0;
     if (!read_u32(data, size, 14, dibSize)) {
-        LOG_ERROR("BMP", "Missing DIB header.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Missing DIB header.");
         return false;
     }
     if (dibSize > size - 14) {
-        LOG_ERROR("BMP", "Truncated DIB header.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Truncated DIB header.");
         return false;
     }
     if (dibSize < 40) {
-        LOG_ERROR("BMP", "Unsupported DIB header size: %u", (unsigned)dibSize);
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Unsupported DIB header size: %u", (unsigned)dibSize);
         return false;
     }
 
@@ -133,16 +134,16 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         !read_u16(data, size, 28, bpp) ||
         !read_u32(data, size, 30, compression) ||
         !read_u32(data, size, 46, colorsUsed)) {
-        LOG_ERROR("BMP", "Truncated BITMAPINFOHEADER.");
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Truncated BITMAPINFOHEADER.");
         return false;
     }
 
     if (planes != 1) {
-        LOG_ERROR("BMP", "Invalid planes (expected 1, got %u)", (unsigned)planes);
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Invalid planes (expected 1, got %u)", (unsigned)planes);
         return false;
     }
     if (width <= 0 || height == 0 || height == std::numeric_limits<int32_t>::min()) {
-        LOG_ERROR("BMP", "Invalid dimensions (W=%d, H=%d)", (int)width, (int)height);
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Invalid dimensions (W=%d, H=%d)", (int)width, (int)height);
         return false;
     }
 
@@ -158,13 +159,13 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
 
     // Reject RLE
     if (compression == BI_RLE8 || compression == BI_RLE4) {
-        LOG_ERROR("BMP", "RLE compressed BMP not supported (compression=%u).", (unsigned)compression);
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "RLE compressed BMP not supported (compression=%u).", (unsigned)compression);
         return false;
     }
 
     // Allow only these compression modes
     if (!(compression == BI_RGB || compression == BI_BITFIELDS || compression == BI_ALPHABITFIELDS)) {
-        LOG_ERROR("BMP", "Unsupported BMP compression: %u", (unsigned)compression);
+        if (logger) logger->log(io::LogLevel::Error, "BMP", "Unsupported BMP compression: %u", (unsigned)compression);
         return false;
     }
 
@@ -176,7 +177,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         if (!read_u32(data, size, masksOffset + 0, rMask) ||
             !read_u32(data, size, masksOffset + 4, gMask) ||
             !read_u32(data, size, masksOffset + 8, bMask)) {
-            LOG_ERROR("BMP", "Missing BITFIELDS masks.");
+            if (logger) logger->log(io::LogLevel::Error, "BMP", "Missing BITFIELDS masks.");
             return false;
         }
         if (masksOffset + 16 <= size) {
@@ -203,7 +204,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         const size_t palBytes = (size_t)paletteEntries * 4;
 
         if (palOffset > pixelOffset || palBytes > pixelOffset - palOffset) {
-            LOG_ERROR("BMP", "Truncated palette.");
+            if (logger) logger->log(io::LogLevel::Error, "BMP", "Truncated palette.");
             return false;
         }
 
@@ -291,7 +292,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         }
         else if (bpp == 8) {
             if (palette.empty()) {
-                LOG_ERROR("BMP", "8bpp BMP missing palette.");
+                if (logger) logger->log(io::LogLevel::Error, "BMP", "8bpp BMP missing palette.");
                 return false;
             }
             for (int x = 0; x < outW; ++x) {
@@ -305,7 +306,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         }
         else if (bpp == 4) {
             if (palette.empty()) {
-                LOG_ERROR("BMP", "4bpp BMP missing palette.");
+                if (logger) logger->log(io::LogLevel::Error, "BMP", "4bpp BMP missing palette.");
                 return false;
             }
             for (int x = 0; x < outW; ++x) {
@@ -320,7 +321,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
         }
         else if (bpp == 1) {
             if (palette.empty()) {
-                LOG_ERROR("BMP", "1bpp BMP missing palette.");
+                if (logger) logger->log(io::LogLevel::Error, "BMP", "1bpp BMP missing palette.");
                 return false;
             }
             for (int x = 0; x < outW; ++x) {
@@ -335,7 +336,7 @@ static inline bool decodeBMP(const uint8_t* data, size_t size, ImageInfo& out, s
             }
         }
         else {
-            LOG_ERROR("BMP", "Unsupported bpp: %u", (unsigned)bpp);
+            if (logger) logger->log(io::LogLevel::Error, "BMP", "Unsupported bpp: %u", (unsigned)bpp);
             return false;
         }
     }
@@ -376,11 +377,11 @@ inline bool pngScanlineBytes(unsigned w, unsigned h, const LodePNGInfo& info, si
     return true;
 }
 
-static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
+static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels, io::Logger* logger = nullptr) {
     out = ImageInfo{};
 
     if (!canDecodePNG(data, size)) {
-        LOG_ERROR("PNG", "Data is not a PNG.");
+        if (logger) logger->log(io::LogLevel::Error, "PNG", "Data is not a PNG.");
         return false;
     }
 
@@ -404,12 +405,12 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
     const unsigned err = lodepng_decode(&decoded, &w, &h, &state, data, size);
     const std::unique_ptr<unsigned char, decltype(&std::free)> pngBytes(decoded, &std::free);
     if (err != 0) {
-        LOG_ERROR("PNG", "Decode failed: %s", lodepng_error_text(err));
+        if (logger) logger->log(io::LogLevel::Error, "PNG", "Decode failed: %s", lodepng_error_text(err));
         return false;
     }
 
     if (w == 0 || h == 0) {
-        LOG_ERROR("PNG", "Invalid dimensions (W=%u, H=%u).", w, h);
+        if (logger) logger->log(io::LogLevel::Error, "PNG", "Invalid dimensions (W=%u, H=%u).", w, h);
         return false;
     }
 
@@ -426,7 +427,7 @@ static inline bool decodePNG(const uint8_t* data, size_t size, ImageInfo& out, s
         };
     }
 
-    LOG_INFO("PNG", "Successfully loaded png.");
+    if (logger) logger->log(io::LogLevel::Info, "PNG", "Successfully loaded png.");
 
     return true;
 }
@@ -545,11 +546,11 @@ static int tjpgd_out_cb(JDEC* jd, void* bitmap, JRECT* rect) {
     return 1; // non-zero tells tjpgd to continue
 }
 
-static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
+static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels, io::Logger* logger = nullptr) {
     out = ImageInfo{};
 
     if (!canDecodeJPG(data, size)) {
-        LOG_ERROR("JPG", "Data is not a JPG.");
+        if (logger) logger->log(io::LogLevel::Error, "JPG", "Data is not a JPG.");
         return false;
     }
 
@@ -565,12 +566,12 @@ static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out, s
     JDEC jd;
     JRESULT res = jd_prepare(&jd, tjpgd_in_cb, work, sizeof(work), &src);
     if (res != JDR_OK) {
-        LOG_ERROR("JPG", "jd_prepare failed (%d).", (int)res);
+        if (logger) logger->log(io::LogLevel::Error, "JPG", "jd_prepare failed (%d).", (int)res);
         return false;
     }
 
     if (jd.width == 0 || jd.height == 0) {
-        LOG_ERROR("JPG", "Invalid dimensions (W=%u H=%u).", (unsigned)jd.width, (unsigned)jd.height);
+        if (logger) logger->log(io::LogLevel::Error, "JPG", "Invalid dimensions (W=%u H=%u).", (unsigned)jd.width, (unsigned)jd.height);
         return false;
     }
 
@@ -585,7 +586,7 @@ static inline bool decodeJPG(const uint8_t* data, size_t size, ImageInfo& out, s
 
     res = jd_decomp(&jd, tjpgd_out_cb, scale);
     if (res != JDR_OK) {
-        LOG_ERROR("JPG", "jd_decomp failed (%d).", (int)res);
+        if (logger) logger->log(io::LogLevel::Error, "JPG", "jd_decomp failed (%d).", (int)res);
         return false;
     }
 
@@ -608,11 +609,11 @@ inline bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out) {
     return decodeImage(data, size, out, std::numeric_limits<size_t>::max());
 }
 
-inline bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels) {
+inline bool decodeImage(const uint8_t* data, size_t size, ImageInfo& out, size_t maxPixels, io::Logger* logger) {
     switch (detectImageType(data, size)) {
-        case ImageType::BMP: return decodeBMP(data, size, out, maxPixels);
-        case ImageType::PNG: return decodePNG(data, size, out, maxPixels);
-        case ImageType::JPG: return decodeJPG(data, size, out, maxPixels);
+        case ImageType::BMP: return decodeBMP(data, size, out, maxPixels, logger);
+        case ImageType::PNG: return decodePNG(data, size, out, maxPixels, logger);
+        case ImageType::JPG: return decodeJPG(data, size, out, maxPixels, logger);
         default: return false;
     }
 }

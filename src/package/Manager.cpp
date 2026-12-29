@@ -4,7 +4,7 @@
 
 #include <multigauge/io/FileSystem.h>
 #include <multigauge/io/Base64.h>
-#include <multigauge/io/Log.h>
+#include <multigauge/io/Logger.h>
 #include <multigauge/utils/Json.h>
 #include <multigauge/utils/Text.h>
 
@@ -135,7 +135,7 @@ std::string uniqueDisplayName(const std::string& name, const std::vector<std::st
     }
 }
 
-bool removeTree(io::FileSystem& fs, const std::string& path, bool keepMarkerUntilEmpty = false) {
+bool removeTree(io::FileSystem& fs, const std::string& path, io::Logger* logger, bool keepMarkerUntilEmpty = false) {
     if (!fs.exists(path)) {
         return true;
     }
@@ -143,19 +143,19 @@ bool removeTree(io::FileSystem& fs, const std::string& path, bool keepMarkerUnti
     std::vector<std::string> directories;
     std::vector<std::string> files;
     if (!fs.listDirectories(path, directories) || !fs.listFiles(path, files)) {
-        LOG_ERROR(TAG, "removeTree: cannot list %s", path.c_str());
+        if (logger) logger->log(io::LogLevel::Error, TAG, "removeTree: cannot list %s", path.c_str());
         return false;
     }
     for (const auto& file : files) {
         if (keepMarkerUntilEmpty && file == ".installing") continue;
         const auto filePath = paths::joinPath(path, file);
         if (!fs.remove(filePath)) {
-            LOG_ERROR(TAG, "removeTree: cannot remove file %s", filePath.c_str());
+            if (logger) logger->log(io::LogLevel::Error, TAG, "removeTree: cannot remove file %s", filePath.c_str());
             return false;
         }
     }
     for (const auto& directory : directories) {
-        if (!removeTree(fs, paths::joinPath(path, directory))) return false;
+        if (!removeTree(fs, paths::joinPath(path, directory), logger)) return false;
     }
 
     if (keepMarkerUntilEmpty) {
@@ -163,7 +163,7 @@ bool removeTree(io::FileSystem& fs, const std::string& path, bool keepMarkerUnti
         if (fs.exists(marker) && !fs.remove(marker)) return false;
     }
     if (fs.remove(path)) return true;
-    LOG_ERROR(TAG, "removeTree: cannot remove directory %s", path.c_str());
+    if (logger) logger->log(io::LogLevel::Error, TAG, "removeTree: cannot remove directory %s", path.c_str());
     return false;
 }
 
@@ -173,31 +173,32 @@ struct Installation {
     io::FileSystem& fs;
     std::string root;
     std::string manifest;
+    io::Logger* logger;
     bool committed = false;
     ~Installation() {
         if (!committed) try {
             // A backend can report a late rename error after publication.
             // Never remove a directory whose commit marker is already visible.
-            if (!fs.exists(manifest)) (void)removeTree(fs, root, true);
+            if (!fs.exists(manifest)) (void)removeTree(fs, root, logger, true);
         } catch (...) {}
     }
 };
 
-Result readJsonFile(io::FileSystem& fs, const std::string& path, const ResourcePolicy& policy) {
+Result readJsonFile(io::FileSystem& fs, const std::string& path, const ResourcePolicy& policy, io::Logger* logger) {
     if (!fs.exists(path)) {
-        LOG_WARN(TAG, "readJsonFile: missing %s", path.c_str());
+        if (logger) logger->log(io::LogLevel::Warn, TAG, "readJsonFile: missing %s", path.c_str());
         return Error("File not found");
     }
 
-    LOG_DEBUG(TAG, "readJsonFile: reading %s", path.c_str());
+    if (logger) logger->log(io::LogLevel::Debug, TAG, "readJsonFile: reading %s", path.c_str());
 
     json::Document json;
     if (!mg::json::readJsonFile(fs, path, json, policy.maxDocumentBytes, policy.maxJsonDepth)) {
-        LOG_WARN(TAG, "readJsonFile: invalid JSON in %s", path.c_str());
+        if (logger) logger->log(io::LogLevel::Warn, TAG, "readJsonFile: invalid JSON in %s", path.c_str());
         return Error("Invalid JSON");
     }
 
-    LOG_DEBUG(TAG, "readJsonFile: parsed %s", path.c_str());
+    if (logger) logger->log(io::LogLevel::Debug, TAG, "readJsonFile: parsed %s", path.c_str());
     Result result = OkObject();
     result.data = std::move(json);
     return result;
@@ -240,13 +241,14 @@ std::string uniqueSlug(const std::string& name, std::vector<std::string>& usedId
 
 } // namespace
 
-Manager::Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy) : policy_(policy), fs(fs), dataRoot(std::move(dataRoot)) {}
+Manager::Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy, io::Logger* logger)
+    : policy_(policy), fs(fs), dataRoot(std::move(dataRoot)), logger_(logger) {}
 
 std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::vector<std::string>& packageIds) const {
     std::vector<PackageRecord> installedPackages;
     for (const auto& packageId : packageIds) {
         if (!utils::isSafeId(packageId)) {
-            LOG_WARN(TAG, "rebuildLibrary: skipping unsafe package id %s", packageId.c_str());
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping unsafe package id %s", packageId.c_str());
             continue;
         }
 
@@ -254,7 +256,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::ve
         const auto marker = paths::joinPath(root, ".installing");
         if (fs.exists(marker)) {
             if (!fs.exists(paths::manifestPath(dataRoot, packageId))) {
-                (void)removeTree(fs, root, true);
+                (void)removeTree(fs, root, logger_, true);
                 continue;
             }
             (void)fs.remove(marker);
@@ -262,7 +264,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::ve
 
         json::Document manifest;
         if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !manifest.root().isObject()) {
-            LOG_WARN(TAG, "rebuildLibrary: skipping invalid manifest for %s", packageId.c_str());
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping invalid manifest for %s", packageId.c_str());
             continue;
         }
 
@@ -270,7 +272,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::ve
         record.summary.id = packageId;
         if (!getStringMember(manifest.root(), "name", record.name) ||
             !getStringMember(manifest.root(), "author", record.summary.author)) {
-            LOG_WARN(TAG, "rebuildLibrary: skipping manifest missing package fields for %s", packageId.c_str());
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping manifest missing package fields for %s", packageId.c_str());
             continue;
         }
 
@@ -279,7 +281,7 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::ve
 
         const json::Reader facesValue = json::getArrayMember(manifest.root(), "faces");
         if (!facesValue.valid()) {
-            LOG_WARN(TAG, "rebuildLibrary: skipping manifest missing faces for %s", packageId.c_str());
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping manifest missing faces for %s", packageId.c_str());
             continue;
         }
 
@@ -287,14 +289,14 @@ std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::ve
         for (std::size_t index = 0; index < facesValue.size(); ++index) {
             const json::Reader faceEntry = facesValue.element(index);
             if (!faceEntry.isObject()) {
-                LOG_WARN(TAG, "rebuildLibrary: skipping non-object face entry for %s", packageId.c_str());
+                if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping non-object face entry for %s", packageId.c_str());
                 continue;
             }
 
             FaceSummary face;
             if (!getStringMember(faceEntry, "id", face.id) ||
                 !getStringMember(faceEntry, "name", face.name)) {
-                LOG_WARN(TAG, "rebuildLibrary: skipping invalid face entry for %s", packageId.c_str());
+                if (logger_) logger_->log(io::LogLevel::Warn, TAG, "rebuildLibrary: skipping invalid face entry for %s", packageId.c_str());
                 continue;
             }
 
@@ -325,11 +327,11 @@ void Manager::rebuildDisplayNames(std::vector<PackageRecord>& cache) {
 }
 
 bool Manager::refreshCacheFromDisk() const {
-    LOG_INFO(TAG, "refreshCacheFromDisk: scanning installed manifests");
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "refreshCacheFromDisk: scanning installed manifests");
     const auto root = paths::packagesRootPath(dataRoot);
     std::vector<std::string> packageIds;
     if (!fs.listDirectoriesIfPresent(root, packageIds)) {
-        LOG_WARN(TAG, "refreshCacheFromDisk: cannot enumerate package storage");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "refreshCacheFromDisk: cannot enumerate package storage");
         return false;
     }
 
@@ -337,13 +339,13 @@ bool Manager::refreshCacheFromDisk() const {
     rebuildDisplayNames(nextCache);
     cache.swap(nextCache);
     cacheReady = true;
-    LOG_INFO(TAG, "refreshCacheFromDisk: cached %u packages", static_cast<unsigned>(cache.size()));
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "refreshCacheFromDisk: cached %u packages", static_cast<unsigned>(cache.size()));
     return true;
 }
 
 bool Manager::writeLibraryIndexFromCache() const {
     if (!cacheReady) {
-        LOG_WARN(TAG, "writeLibraryIndexFromCache: cache not ready");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "writeLibraryIndexFromCache: cache not ready");
         return false;
     }
 
@@ -362,7 +364,7 @@ bool Manager::writeLibraryIndexFromCache() const {
 
 bool Manager::listPackages(std::vector<PackageSummary>& out) const {
     if (!cacheReady) {
-        LOG_WARN(TAG, "listPackages: cache not ready");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "listPackages: cache not ready");
         return false;
     }
 
@@ -372,7 +374,7 @@ bool Manager::listPackages(std::vector<PackageSummary>& out) const {
         out.push_back(entry.summary);
     }
 
-    LOG_INFO(TAG, "listPackages: packages=%u", static_cast<unsigned>(out.size()));
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "listPackages: packages=%u", static_cast<unsigned>(out.size()));
     return true;
 }
 
@@ -381,18 +383,18 @@ Result Manager::getPackage(const std::string& packageId) const {
         return Error("Invalid package id");
     }
 
-    LOG_INFO(TAG, "getPackage: packageId=%s", packageId.c_str());
-    return readJsonFile(fs, paths::manifestPath(dataRoot, packageId), policy_);
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "getPackage: packageId=%s", packageId.c_str());
+    return readJsonFile(fs, paths::manifestPath(dataRoot, packageId), policy_, logger_);
 }
 
 bool Manager::listFaces(const std::string& packageId, std::vector<FaceSummary>& out) const {
     if (!utils::isSafeId(packageId)) {
-        LOG_WARN(TAG, "listFaces: invalid package id %s", packageId.c_str());
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "listFaces: invalid package id %s", packageId.c_str());
         return false;
     }
 
     if (!cacheReady) {
-        LOG_WARN(TAG, "listFaces: cache not ready for %s", packageId.c_str());
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "listFaces: cache not ready for %s", packageId.c_str());
         return false;
     }
 
@@ -400,7 +402,7 @@ bool Manager::listFaces(const std::string& packageId, std::vector<FaceSummary>& 
         return record.summary.id < id;
     });
     if (it == cache.end() || it->summary.id != packageId) {
-        LOG_WARN(TAG, "listFaces: cache miss for %s", packageId.c_str());
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "listFaces: cache miss for %s", packageId.c_str());
         return false;
     }
 
@@ -410,7 +412,7 @@ bool Manager::listFaces(const std::string& packageId, std::vector<FaceSummary>& 
         out.push_back(face);
     }
 
-    LOG_INFO(TAG, "listFaces: packageId=%s faces=%u", packageId.c_str(), static_cast<unsigned>(it->faces.size()));
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "listFaces: packageId=%s faces=%u", packageId.c_str(), static_cast<unsigned>(it->faces.size()));
     return true;
 }
 
@@ -446,8 +448,8 @@ Result Manager::getFace(const std::string& packageId, const std::string& faceId)
 
     if (!fs.exists(paths::manifestPath(dataRoot, packageId))) return Error("Package not committed");
     const std::string path = paths::facePath(dataRoot, packageId, faceId);
-    LOG_INFO(TAG, "getFace: packageId=%s faceId=%s path=%s", packageId.c_str(), faceId.c_str(), path.c_str());
-    return readJsonFile(fs, path, policy_);
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "getFace: packageId=%s faceId=%s path=%s", packageId.c_str(), faceId.c_str(), path.c_str());
+    return readJsonFile(fs, path, policy_, logger_);
 }
 
 bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& assets, std::string& error, const ResourcePolicy& policy) {
@@ -539,11 +541,11 @@ bool validatePackageDocument(json::Reader input, std::vector<AssetMetadata>& ass
 }
 
 Result Manager::importPackage(const std::string& json) {
-    LOG_INFO(TAG, "importPackage: input bytes=%u", static_cast<unsigned>(json.size()));
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "importPackage: input bytes=%u", static_cast<unsigned>(json.size()));
 
     json::Document input = json::parse(json, policy_.maxJsonDepth);
     if (!input.valid() || !input.root().isObject()) {
-        LOG_ERROR(TAG, "importPackage: invalid package JSON");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "importPackage: invalid package JSON");
         return Error("Invalid package JSON");
     }
 
@@ -554,7 +556,7 @@ Result Manager::importPackage(json::Reader input) {
     std::string validationError;
     std::vector<AssetMetadata> assetMetadata;
     if (!validatePackageDocument(input, assetMetadata, validationError, policy_)) {
-        LOG_ERROR(TAG, "importPackage: %s", validationError.c_str());
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "importPackage: %s", validationError.c_str());
         return Error(validationError);
     }
 
@@ -563,7 +565,7 @@ Result Manager::importPackage(json::Reader input) {
     std::string packageDescription;
 
     if (!getStringMember(input, "name", packageName)) {
-        LOG_ERROR(TAG, "importPackage: missing required package fields");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "importPackage: missing required package fields");
         return Error("Package JSON is missing required fields");
     }
     (void)getStringMember(input, "author", packageAuthor);
@@ -583,7 +585,7 @@ Result Manager::importPackage(json::Reader input) {
     usedPackageIds.insert(usedPackageIds.end(), occupiedFiles.begin(), occupiedFiles.end());
 
     const std::string packageId = uniqueSlug(packageName, usedPackageIds);
-    LOG_INFO(TAG,
+    if (logger_) logger_->log(io::LogLevel::Info, TAG,
              "importPackage: packageId=%s name=%s faces=%u",
              packageId.c_str(),
              packageName.c_str(),
@@ -593,7 +595,7 @@ Result Manager::importPackage(json::Reader input) {
     const auto marker = paths::joinPath(packageRoot, ".installing");
     auto claim = fs.create(marker);
     if (!claim.file) return Error("Cannot reserve installation storage");
-    Installation installation{fs, packageRoot, paths::manifestPath(dataRoot, packageId)};
+    Installation installation{fs, packageRoot, paths::manifestPath(dataRoot, packageId), logger_};
     const bool markerFlushed = claim.file->flush();
     const bool markerClosed = claim.file->close();
     if (!markerFlushed || !markerClosed) return Error("Cannot persist installation marker");
@@ -638,13 +640,13 @@ Result Manager::importPackage(json::Reader input) {
         gauge::GaugeFace candidate(policy_);
         if (!candidate.load(faceDocValue)) return Error(candidate.loadError());
         faceSummaries.push_back(FaceSummary{faceId, faceName});
-        LOG_INFO(TAG,
+        if (logger_) logger_->log(io::LogLevel::Info, TAG,
                  "importPackage: face %u id=%s",
                  faceIndex,
                  faceId.c_str());
-        LOG_DEBUG(TAG, "importPackage: writing face file %s (%u bytes)", faceStoragePath.c_str(), static_cast<unsigned>(faceJson.size()));
+        if (logger_) logger_->log(io::LogLevel::Debug, TAG, "importPackage: writing face file %s (%u bytes)", faceStoragePath.c_str(), static_cast<unsigned>(faceJson.size()));
         if (!fs.writeText(faceStoragePath, faceJson)) {
-            LOG_ERROR(TAG, "importPackage: failed to write face file %s", faceStoragePath.c_str());
+            if (logger_) logger_->log(io::LogLevel::Error, TAG, "importPackage: failed to write face file %s", faceStoragePath.c_str());
             return Error("Failed to write face file");
         }
 
@@ -678,9 +680,9 @@ Result Manager::importPackage(json::Reader input) {
     std::string manifestJson;
     if (json::encode(manifest.root(), manifestJson, policy_.maxDocumentBytes, policy_.maxJsonDepth) != json::EncodeStatus::Ok)
         return Error("Manifest exceeds installed document byte limit");
-    LOG_INFO(TAG, "importPackage: writing manifest %s (%u bytes)", paths::manifestPath(dataRoot, packageId).c_str(), static_cast<unsigned>(manifestJson.size()));
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "importPackage: writing manifest %s (%u bytes)", paths::manifestPath(dataRoot, packageId).c_str(), static_cast<unsigned>(manifestJson.size()));
     if (!fs.writeText(paths::manifestPath(dataRoot, packageId) + ".tmp", manifestJson)) {
-        LOG_ERROR(TAG, "importPackage: failed to write manifest");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "importPackage: failed to write manifest");
         return Error("Failed to write package manifest");
     }
 
@@ -707,9 +709,9 @@ Result Manager::importPackage(json::Reader input) {
     cache.swap(nextCache);
     try {
         (void)fs.remove(marker);
-        if (!writeLibraryIndexFromCache()) LOG_WARN(TAG, "Index update deferred until rebuild");
+        if (!writeLibraryIndexFromCache() && logger_) logger_->log(io::LogLevel::Warn, TAG, "Index update deferred until rebuild");
     } catch (const std::bad_alloc&) {
-        LOG_WARN(TAG, "Committed package; index update deferred until rebuild");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Committed package; index update deferred until rebuild");
     }
     return success;
 
@@ -720,10 +722,10 @@ Result Manager::exportPackage(const std::string& packageId) const {
         return Error("Invalid package id");
     }
 
-    LOG_INFO(TAG, "exportPackage: packageId=%s", packageId.c_str());
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "exportPackage: packageId=%s", packageId.c_str());
     json::Document manifest;
     if (!mg::json::readJsonFile(fs, paths::manifestPath(dataRoot, packageId), manifest, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !manifest.root().isObject()) {
-        LOG_WARN(TAG, "exportPackage: manifest load failed for %s", packageId.c_str());
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "exportPackage: manifest load failed for %s", packageId.c_str());
         return Error("Package not found");
     }
 
@@ -773,9 +775,9 @@ Result Manager::exportPackage(const std::string& packageId) const {
 
         json::Document faceDoc;
         const std::string facePath = paths::facePath(dataRoot, packageId, faceId);
-        LOG_DEBUG(TAG, "exportPackage: reading face %s", facePath.c_str());
+        if (logger_) logger_->log(io::LogLevel::Debug, TAG, "exportPackage: reading face %s", facePath.c_str());
         if (!mg::json::readJsonFile(fs, facePath, faceDoc, policy_.maxDocumentBytes, policy_.maxJsonDepth) || !faceDoc.root().isObject()) {
-            LOG_WARN(TAG, "exportPackage: face load failed for %s/%s", packageId.c_str(), faceId.c_str());
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "exportPackage: face load failed for %s/%s", packageId.c_str(), faceId.c_str());
             return false;
         }
 
@@ -792,7 +794,7 @@ Result Manager::removePackage(const std::string& packageId) {
         return Error("Invalid package id");
     }
 
-    LOG_INFO(TAG, "removePackage: packageId=%s", packageId.c_str());
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "removePackage: packageId=%s", packageId.c_str());
     const std::string packageRoot = paths::packagePath(dataRoot, packageId);
     if (!fs.exists(packageRoot)) {
         return Error("Package not found");
@@ -802,7 +804,7 @@ Result Manager::removePackage(const std::string& packageId) {
         return Error("Cannot read installed package cache");
     }
 
-    if (!removeTree(fs, packageRoot)) {
+    if (!removeTree(fs, packageRoot, logger_)) {
         return Error("Failed to remove package");
     }
 
@@ -821,12 +823,12 @@ Result Manager::removePackage(const std::string& packageId) {
 }
 
 bool Manager::rebuildLibrary() const {
-    LOG_INFO(TAG, "rebuildLibrary: full rescan");
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "rebuildLibrary: full rescan");
     if (!refreshCacheFromDisk()) return false;
     try {
-        if (!writeLibraryIndexFromCache()) LOG_WARN(TAG, "Index update deferred until rebuild");
+        if (!writeLibraryIndexFromCache() && logger_) logger_->log(io::LogLevel::Warn, TAG, "Index update deferred until rebuild");
     } catch (const std::bad_alloc&) {
-        LOG_WARN(TAG, "Index update deferred until rebuild");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Index update deferred until rebuild");
     }
     return true;
 }

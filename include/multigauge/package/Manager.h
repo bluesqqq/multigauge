@@ -11,6 +11,7 @@
 
 namespace mg::io {
 class FileSystem;
+class Logger;
 }
 
 namespace mg {
@@ -38,7 +39,8 @@ public:
     /// Creates a package manager for `dataRoot`.
     /// @param fs File system used for package storage.
     /// @param dataRoot Base directory for package data.
-    Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy = {});
+    /// @param logger Optional borrowed sink, kept alive through manager destruction.
+    Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy = {}, io::Logger* logger = nullptr);
     const ResourcePolicy& resourcePolicy() const noexcept { return policy_; }
 
     //----------[ QUERY ]----------//
@@ -126,6 +128,7 @@ private:
     ResourcePolicy policy_;
     io::FileSystem& fs;
     std::string dataRoot;
+    io::Logger* logger_;
     mutable bool cacheReady = false;
     mutable std::vector<PackageRecord> cache;
 };

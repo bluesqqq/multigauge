@@ -1,6 +1,6 @@
 #include <multigauge/runtime/RecordingManager.h>
 
-#include <multigauge/io/Log.h>
+#include <multigauge/io/Logger.h>
 #include <multigauge/io/FileSystem.h>
 
 #include <etl/crc32.h>
@@ -127,7 +127,7 @@ bool writeBlock(io::File& file, std::uint8_t* block, std::size_t size) {
 
 } // namespace
 
-RecordingManager::RecordingManager(io::FileSystem& fs) : fs_(fs) {}
+RecordingManager::RecordingManager(io::FileSystem& fs, io::Logger* logger) : fs_(fs), logger_(logger) {}
 
 RecordingManager::~RecordingManager() = default;
 
@@ -137,12 +137,12 @@ RecordingManager::Error RecordingManager::start(
     constexpr const char* TAG = "RecordingManager::start";
 
     if (file_) {
-        LOG_WARN(TAG, "Already recording.");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Already recording.");
         return Error::AlreadyRecording;
     }
 
     if (!validChannels(channels)) {
-        LOG_WARN(TAG, "Invalid channels detected.");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Invalid channels detected.");
         return Error::InvalidChannels;
     }
 
@@ -153,7 +153,7 @@ RecordingManager::Error RecordingManager::start(
         std::uint32_t suffix = 0;
         auto& number = utcStem.empty() ? nextFallbackId_ : suffix;
         if (utcStem.empty() && number == 0) {
-            LOG_ERROR(TAG, "Fallback recording filename IDs exhausted.");
+            if (logger_) logger_->log(io::LogLevel::Error, TAG, "Fallback recording filename IDs exhausted.");
             return failure_ = Error::StartFailed;
         }
 
@@ -161,7 +161,7 @@ RecordingManager::Error RecordingManager::start(
             path = recordingPath(utcStem, number);
             auto created = fs_.create(path);
             if (!created.file && !created.alreadyExists){
-                LOG_ERROR(TAG, "Failed to create recording file: %s", path.c_str());
+                if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to create recording file: %s", path.c_str());
                 break;
             }
 
@@ -170,7 +170,7 @@ RecordingManager::Error RecordingManager::start(
             if (!created.file) continue;
             file = std::move(created.file);
             if (!writeHeader(*file, channels, startedAt)) {
-                LOG_ERROR(TAG, "Failed to write recording header: %s", path.c_str());
+                if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to write recording header: %s", path.c_str());
                 break;
             }
 
@@ -179,22 +179,22 @@ RecordingManager::Error RecordingManager::start(
             lastElapsed_ = {};
             failure_ = Error::None;
 
-            LOG_INFO(TAG, "Recording started: %s (%u channels)", path.c_str(), static_cast<unsigned>(channelCount_));
+            if (logger_) logger_->log(io::LogLevel::Info, TAG, "Recording started: %s (%u channels)", path.c_str(), static_cast<unsigned>(channelCount_));
 
             return Error::None;
         } while (number != 0);
     } catch (const std::bad_alloc&) {
-        LOG_ERROR(TAG, "Memory allocation failed while starting recording.");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "Memory allocation failed while starting recording.");
     }
 
     if (file) {
         file.reset();
         try {
             if (!fs_.remove(path)) {
-                LOG_WARN(TAG, "Failed to remove incomplete recording: %s", path.c_str());
+                if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Failed to remove incomplete recording: %s", path.c_str());
             }
         } catch (const std::bad_alloc&) {
-            LOG_WARN(TAG, "Allocation failure during recording cleanup.");
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Allocation failure during recording cleanup.");
         }
     }
 
@@ -205,26 +205,26 @@ RecordingManager::Error RecordingManager::appendSamples(std::span<const Sample> 
     constexpr const char* TAG = "RecordingManager::appendSamples";
     
     if (!file_) {
-        LOG_WARN(TAG, "Cannot append samples: no active recording.");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Cannot append samples: no active recording.");
         return Error::NotRecording;
     }
 
     auto elapsed = lastElapsed_;
     for (const auto& sample : samples) {
         if (sample.channelIndex >= channelCount_) {
-            LOG_WARN(TAG, "Invalid sample channel index: %u", static_cast<unsigned>(sample.channelIndex));
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Invalid sample channel index: %u", static_cast<unsigned>(sample.channelIndex));
             return Error::InvalidSamples;
         }
 
         if (sample.elapsed < elapsed) {
-            LOG_WARN(TAG, "Out-of-order sample timestamp: %lld us (previous: %lld us)",
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Out-of-order sample timestamp: %lld us (previous: %lld us)",
                 static_cast<long long>(sample.elapsed.count()),
                 static_cast<long long>(elapsed.count()));
             return Error::InvalidSamples;
         }
 
         if (sample.available && !(std::abs(sample.value) <= MaxValue)) {
-            LOG_WARN(TAG, "Sample contains an invalid measurement.");
+            if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Sample contains an invalid measurement.");
             return Error::InvalidSamples;
         }
 
@@ -255,7 +255,7 @@ RecordingManager::Error RecordingManager::appendSamples(std::span<const Sample> 
 
         block[0] = static_cast<std::uint8_t>(count);
         if (!writeBlock(*file_, block, BlockHeaderBytes + count * SampleBytes)) {
-            LOG_ERROR(TAG, "Failed to write sample block at %llu us (%u samples)",
+            if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to write sample block at %llu us (%u samples)",
                 static_cast<unsigned long long>(firstElapsed),
                 static_cast<unsigned>(count)
             );
@@ -275,12 +275,12 @@ RecordingManager::Error RecordingManager::flush() {
     constexpr const char* TAG = "RecordingManager::flush";
 
     if (!file_) {
-        LOG_WARN(TAG, "Not recording.");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Not recording.");
         return Error::NotRecording;
     }
 
     if (!file_->flush()) {
-        LOG_ERROR(TAG, "Failed to flush recording to storage.");
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to flush recording to storage.");
         file_.reset();
         return failure_ = Error::FlushFailed;
     }
@@ -292,12 +292,12 @@ RecordingManager::Error RecordingManager::stop(std::chrono::microseconds duratio
     constexpr const char* TAG = "RecordingManager::stop";
 
     if (!file_) {
-        LOG_WARN(TAG, "Not recording.");
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Not recording.");
         return Error::NotRecording;
     }
 
     if (duration < lastElapsed_) {
-        LOG_WARN(TAG, "Invalid recording duration: %lld us, last sample: %lld us",
+        if (logger_) logger_->log(io::LogLevel::Warn, TAG, "Invalid recording duration: %lld us, last sample: %lld us",
             static_cast<long long>(duration.count()),
             static_cast<long long>(lastElapsed_.count())
         );
@@ -312,7 +312,7 @@ RecordingManager::Error RecordingManager::stop(std::chrono::microseconds duratio
     file_.reset();
 
     if (!written || !flushed || !closed) {
-        LOG_ERROR(TAG, "Failed to finalize recording (write=%d, flush=%d, close=%d)",
+        if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to finalize recording (write=%d, flush=%d, close=%d)",
             static_cast<int>(written),
             static_cast<int>(flushed),
             static_cast<int>(closed)
@@ -320,7 +320,7 @@ RecordingManager::Error RecordingManager::stop(std::chrono::microseconds duratio
         return failure_ = Error::FinalizeFailed;
     }
 
-    LOG_INFO(TAG, "Recording stopped successfully (duration=%lld us, channels=%u)",
+    if (logger_) logger_->log(io::LogLevel::Info, TAG, "Recording stopped successfully (duration=%lld us, channels=%u)",
         static_cast<long long>(duration.count()),
         static_cast<unsigned>(channelCount_)
     );

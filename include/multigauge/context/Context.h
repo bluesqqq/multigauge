@@ -19,11 +19,13 @@ class Context {
 public:
     //----------[ CTOR + DTOR ]----------//
 
+    /// The optional logger is borrowed for this context and its asset manager.
     Context(
         graphics::GraphicsContext& graphicsContext,
         io::FileSystem& fs,
         std::string dataRoot,
-        const graphics::UserPalette& userPalette
+        const graphics::UserPalette& userPalette,
+        io::Logger* logger = nullptr
     );
 
     ~Context();

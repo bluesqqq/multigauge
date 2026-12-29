@@ -10,7 +10,7 @@
 
 #include <multigauge/value/Unit.h>
 
-namespace mg::io { class File; class FileSystem; }
+namespace mg::io { class File; class FileSystem; class Logger; }
 
 namespace mg {
 
@@ -58,7 +58,8 @@ public:
     /// @brief Borrows the destination filesystem. The manager starts idle.
     /// @param fs The host initializes this backend and keeps it alive until the
     /// manager is destroyed. The backend must support exclusive file creation.
-    explicit RecordingManager(io::FileSystem& fs);
+    /// @param logger Optional borrowed sink; keep it alive through manager destruction.
+    explicit RecordingManager(io::FileSystem& fs, io::Logger* logger = nullptr);
 
     /// @brief Releases recording resources. Call stop() to finalize explicitly.
     ~RecordingManager();
@@ -119,6 +120,7 @@ public:
 
 private:
     io::FileSystem& fs_;
+    io::Logger* logger_;
     std::unique_ptr<io::File> file_;
     std::size_t channelCount_ = 0;
     std::chrono::microseconds lastElapsed_{};
