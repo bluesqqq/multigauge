@@ -35,6 +35,19 @@ Construct and initialize `mg::Runtime`, register a render surface with `runtime.
 and call `Runtime::frame()` from the host frame loop. Keep the registered graphics
 context dimensions current when its render surface changes size.
 
+Keep the graphics backend alive until its render context is removed or the
+runtime is shut down. Core screen callbacks execute sequentially on the context
+owner. Custom screens acquire resources in `Screen::prepare()`, which can fail,
+and receive nonthrowing `onShow()` once activated. `releaseResources()` must be
+nonthrowing and safe after partial preparation or repeated calls. A replacement
+suspends the previous screen, prepares the candidate and, on failure, restores
+the previous screen without activating it again. `onHide()` is called once on
+deactivation and may occur after resources were suspended. If restoration fails,
+the context renders its background. Callbacks must not reenter context or screen
+mutation. Editor previews borrow their editor manager and require one active
+render binding per editor face across contexts. Remove the context before
+destroying its graphics backend, even if the editor or its face was deleted first.
+
 After `Runtime::init()` succeeds, `runtime.recordings()` returns a borrowed
 [recording manager](../include/multigauge/runtime/RecordingManager.h) valid until
 `Runtime::shutdown()`. It uses the runtime filesystem by default. A host can set

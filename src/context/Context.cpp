@@ -3,7 +3,6 @@
 #include <multigauge/screens/Screen.h>
 
 #include <utility>
-#include <new>
 
 namespace mg::context {
 
@@ -18,7 +17,7 @@ Context::Context(
     assets_(fs, std::move(dataRoot), logger),
     userPalette_(&userPalette) {}
 
-Context::~Context() = default;
+Context::~Context() { clearScreen(); }
 
 graphics::GraphicsContext& Context::getGraphicsContext() { return *graphicsContext_; }
 
@@ -36,10 +35,11 @@ void Context::setBackgroundColor(graphics::rgba color) { backgroundColor_ = colo
 
 graphics::rgba Context::getBackgroundColor() const { return backgroundColor_; }
 
-void Context::clearScreen() {
+void Context::clearScreen() noexcept {
     if (!screen_) return;
 
     screen_->onHide(*this);
+    screen_->releaseResources();
     screen_.reset();
 }
 
@@ -48,17 +48,19 @@ bool Context::setScreen(OwnedScreen screen) {
     // Retain cheap definition/state, but never two complete native image sets.
     if (screen_) screen_->releaseResources();
     bool ready = false;
-    try { ready = screen->prepare(*this); } catch (const std::bad_alloc&) {}
+    try { ready = screen->prepare(*this); } catch (...) {}
     if (ready) {
         if (screen_) screen_->onHide(*this);
         screen_ = std::move(screen);
+        screen_->onShow(*this);
         return true;
     }
+    screen->releaseResources();
     screen.reset(); // free partial candidate before trying restoration
     if (screen_) {
         bool restored = false;
-        try { restored = screen_->prepare(*this); } catch (const std::bad_alloc&) {}
-        if (!restored) screen_.reset(); // frame() already supplies a no-allocation background
+        try { restored = screen_->prepare(*this); } catch (...) {}
+        if (!restored) clearScreen(); // frame() supplies a no-allocation background
     }
     return false;
 }

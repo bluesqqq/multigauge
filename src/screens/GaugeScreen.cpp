@@ -21,10 +21,6 @@ const std::string& GaugeScreen::packageId() const noexcept { return packageId_; 
 
 const std::string& GaugeScreen::faceId() const noexcept { return faceId_; }
 
-void GaugeScreen::onShow(context::Context& ctx) {
-    (void)prepare(ctx);
-}
-
 bool GaugeScreen::prepare(context::Context& ctx) {
     return face && face->init(packageId_, ctx.getAssetManager(), ctx.getGraphicsContext());
 }
@@ -32,8 +28,6 @@ bool GaugeScreen::prepare(context::Context& ctx) {
 void GaugeScreen::releaseResources() noexcept {
     if (face) face->releaseResources();
 }
-
-void GaugeScreen::onHide(context::Context& ctx) {}
 
 control::Result GaugeScreen::onControl(control::Action action) {
     switch (action) {

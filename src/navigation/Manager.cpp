@@ -70,7 +70,9 @@ bool Manager::showGauge(ContextId id, std::string_view packageId, std::string_vi
 #if MG_BUILD_EDITOR
 bool Manager::showEditor(ContextId id, editor::EditorId editorId, editor::NodeId faceId) {
     if (!editors_.isFace(editorId, faceId)) return false;
-    return contexts_.setScreen(id, std::make_unique<EditorScreen>(editors_, editorId, faceId));
+    try {
+        return contexts_.setScreen(id, std::make_unique<EditorScreen>(editors_, editorId, faceId));
+    } catch (const std::bad_alloc&) { return false; }
 }
 #endif
 

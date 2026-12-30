@@ -13,6 +13,8 @@ class EditorScreen : public Screen {
 public:
     //----------[ CTOR + DTOR ]----------//
 
+    /// Borrows the editor manager, which must outlive this screen.
+    /// One active preview per editor face is allowed across contexts.
     EditorScreen(
         editor::Manager& editors,
         editor::EditorId editorId = editor::EditorId{},
@@ -27,8 +29,8 @@ public:
 
     //----------[ LIFECYCLE ]----------//
 
-    void onShow(context::Context& ctx) override;
-    void onHide(context::Context& ctx) override;
+    bool prepare(context::Context& ctx) override;
+    void releaseResources() noexcept override;
 
     void update(context::Context& ctx, std::chrono::microseconds delta) override;
     void draw(context::Context& ctx, graphics::Graphics& g) override;
@@ -41,6 +43,7 @@ private:
     editor::EditorId editorId{};
     editor::NodeId faceId = 0;
     std::unique_ptr<editor::Preview> preview;
+    bool ready = false;
 
 };
 

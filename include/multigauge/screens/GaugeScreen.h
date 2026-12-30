@@ -32,10 +32,8 @@ public:
 
     //----------[ LIFECYCLE ]----------//
 
-    void onShow(context::Context& ctx) override;
     bool prepare(context::Context& ctx) override;
     void releaseResources() noexcept override;
-    void onHide(context::Context& ctx) override;
     control::Result onControl(control::Action action) override;
 
     void update(context::Context& ctx, std::chrono::microseconds delta) override;

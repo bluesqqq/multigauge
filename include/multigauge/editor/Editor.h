@@ -284,6 +284,7 @@ private:
         FaceId id = 0;
         FaceMeta meta;
         std::unique_ptr<GaugeFace> face;
+        Preview* previewOwner = nullptr; // Borrowed by the active rendering binding.
     };
 
     struct AssetChange {
