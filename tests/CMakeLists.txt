@@ -21,6 +21,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_sensors.cpp
   test_settings.cpp
   test_controls.cpp
+  test_context.cpp
 )
 
 if(MULTIGAUGE_BUILD_EDITOR)
