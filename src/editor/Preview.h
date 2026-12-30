@@ -7,19 +7,21 @@
 #include <multigauge/editor/Types.h>
 
 namespace mg {
+class AssetManager;
 namespace context { class Context; }
-namespace gauge { class GaugeFace; }
 namespace editor {
 
+class Editor;
 class Manager;
 
 /// Synchronizes editor-owned assets and resources for one rendered preview.
 class Preview {
 public:
-    void prepare(Manager& editors, context::Context& context, EditorId editorId, NodeId faceId,
-                 ::mg::gauge::GaugeFace& face);
+    bool prepare(Manager& editors, context::Context& context, EditorId editorId, NodeId faceId);
+    void release(Manager& editors) noexcept;
 
 private:
+    bool syncAssets(Editor& editor, AssetManager& assets);
     static constexpr std::size_t invalidRevision = static_cast<std::size_t>(-1);
     EditorId activeEditor{};
     NodeId activeFace = 0;

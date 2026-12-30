@@ -2,6 +2,7 @@
 
 #include <multigauge/editor/Editor.h>
 #include <multigauge/editor/Manager.h>
+#include <multigauge/io/Base64.h>
 #include <multigauge/gauge/GaugeFace.h>
 #include "MemoryFileSystem.h"
 #include <multigauge/json/Json.h>
@@ -218,6 +219,151 @@ TEST_CASE("face policy rejects excessive tree and aggregate tick work") {
 #include <multigauge/context/Manager.h>
 #include <multigauge/navigation/Manager.h>
 #include <multigauge/graphics/UserPalette.h>
+
+namespace {
+
+struct PreviewGraphics : TextGraphicsContext {
+    int calls = 0;
+    int live = 0;
+    int failAt = 0;
+    mg::images::Image createNativeImage(const mg::graphics::rgba*, int w, int h) override {
+        if (++calls == failAt) return {};
+        ++live;
+        return {w, h, this, [](void* owner) { --static_cast<PreviewGraphics*>(owner)->live; }};
+    }
+};
+
+std::string previewPng() {
+    std::vector<unsigned char> png;
+    REQUIRE(lodepng::encode(png, std::vector<unsigned char>(16, 255), 2, 2) == 0);
+    std::string encoded(mg::io::base64EncodedSize(png.size()) + 1, '\0');
+    std::size_t written = 0;
+    REQUIRE(mg::io::base64Encode(png.data(), png.size(), encoded.data(), encoded.size(), written));
+    encoded.resize(written);
+    return encoded;
+}
+
+std::string previewPackage(const std::string& png) {
+    return R"({"name":"Preview","assets":[{"name":"preview.png","mediaType":"image/png","data":")" + png +
+        R"("}],"faces":[{"name":"One","face":{"children":[{"type":"image","path":"preview.png"}]}},{"name":"Two","face":{"children":[{"type":"image","path":"preview.png"},{"type":"image","path":"preview.png"}]}}]})";
+}
+
+}
+
+TEST_CASE("editor face preview owns native resources for only one active rendering binding") {
+    MemoryFileSystem fs;
+    mg::graphics::UserPalette palette;
+    PreviewGraphics first, second;
+    mg::editor::Manager editors;
+    mg::package::Manager packages(fs, "/data");
+    mg::context::Manager contexts(fs, "/data", palette);
+    mg::navigation::Manager navigation(contexts, packages, editors);
+    const auto editor = editors.create();
+    const auto png = previewPng();
+    REQUIRE(editors.loadPackage(editor, previewPackage(png)).ok);
+    const auto a = contexts.add(first), b = contexts.add(second);
+    const auto one = editors.faceAt(editor, 0), two = editors.faceAt(editor, 1);
+    REQUIRE(navigation.showEditor(a, editor, one));
+    CHECK(first.live == 1);
+    CHECK_FALSE(navigation.showEditor(b, editor, one));
+    CHECK_FALSE(contexts.hasScreen(b));
+    CHECK(second.live == 0);
+    CHECK(first.live == 1);
+    REQUIRE(navigation.showEditor(a, editor, one)); // same-context replacement
+    REQUIRE(navigation.showEditor(b, editor, two));
+    CHECK(first.live == 1);
+    CHECK(second.live == 2);
+    auto* old = contexts.getScreen(b);
+    CHECK_FALSE(navigation.showEditor(b, editor, one));
+    CHECK(contexts.getScreen(b) == old);
+    CHECK(first.live == 1);
+    CHECK(second.live == 2);
+
+    REQUIRE(contexts.remove(a));
+    CHECK(first.live == 0);
+    CHECK(second.live == 2);
+    REQUIRE(editors.removeFace(editor, two).ok);
+    CHECK(second.live == 0);
+    contexts.frame({}, {});
+    REQUIRE(navigation.showEditor(b, editor, one));
+    CHECK(second.live == 1);
+    REQUIRE(editors.destroy(editor));
+    CHECK(second.live == 0);
+    contexts.frame({}, {});
+    REQUIRE(contexts.remove(b));
+    CHECK(second.live == 0);
+}
+
+TEST_CASE("editor preview failure cleans partial resources and retries failed revisions") {
+    MemoryFileSystem fs;
+    mg::graphics::UserPalette palette;
+    PreviewGraphics first, second;
+    mg::editor::Manager editors;
+    mg::package::Manager packages(fs, "/data");
+    mg::context::Manager contexts(fs, "/data", palette);
+    mg::navigation::Manager navigation(contexts, packages, editors);
+    const auto png = previewPng();
+    const auto editor = editors.create();
+    REQUIRE(editors.loadPackage(editor, previewPackage(png)).ok);
+    const auto a = contexts.add(first), b = contexts.add(second);
+    const auto one = editors.faceAt(editor, 0), two = editors.faceAt(editor, 1);
+
+    fs.writeBudget = 0;
+    CHECK_FALSE(navigation.showEditor(a, editor, one));
+    CHECK_FALSE(contexts.hasScreen(a));
+    CHECK(first.live == 0);
+    fs.writeBudget.reset();
+    REQUIRE(navigation.showEditor(a, editor, one));
+    auto* original = contexts.getScreen(a);
+    first.failAt = first.calls + 2;
+    CHECK_FALSE(navigation.showEditor(a, editor, two));
+    CHECK(contexts.getScreen(a) == original);
+    CHECK(first.live == 1);
+    REQUIRE(navigation.showEditor(b, editor, two));
+    CHECK(second.live == 2);
+
+    REQUIRE(editors.setFaceName(editor, one, "Renamed").ok);
+    first.failAt = first.calls + 1;
+    contexts.frame({}, {});
+    CHECK(first.live == 0);
+    CHECK(second.live == 2);
+    const int failedCalls = first.calls;
+    contexts.frame({}, {});
+    CHECK(first.calls == failedCalls + 1);
+    CHECK(first.live == 1);
+    contexts.clear();
+    CHECK(first.live == 0);
+    CHECK(second.live == 0);
+}
+
+TEST_CASE("recreated editor face IDs cannot let a stale preview release another backend's resources") {
+    MemoryFileSystem fs;
+    mg::graphics::UserPalette palette;
+    PreviewGraphics first, second;
+    mg::editor::Manager editors;
+    mg::package::Manager packages(fs, "/data");
+    mg::context::Manager contexts(fs, "/data", palette);
+    mg::navigation::Manager navigation(contexts, packages, editors);
+    const auto editor = editors.create();
+    const auto package = previewPackage(previewPng());
+    REQUIRE(editors.loadPackage(editor, package).ok);
+    const auto one = editors.faceAt(editor, 0);
+    const auto a = contexts.add(first), b = contexts.add(second);
+    REQUIRE(navigation.showEditor(a, editor, one));
+    CHECK(first.live == 1);
+    REQUIRE(editors.loadPackage(editor, package).ok);
+    CHECK(editors.faceAt(editor, 0) == one);
+    CHECK(first.live == 0);
+    REQUIRE(navigation.showEditor(b, editor, one));
+    CHECK(second.live == 1);
+    contexts.frame({}, {});
+    CHECK(first.live == 0);
+    REQUIRE(contexts.remove(a));
+    CHECK(second.live == 1);
+    REQUIRE(contexts.remove(b));
+    CHECK(second.live == 0);
+}
+
 TEST_CASE("navigation releases candidate images and restores the previous face or empty fallback") {
     struct Images : TextGraphicsContext {
         int calls = 0, live = 0, peak = 0, failAt = 0;

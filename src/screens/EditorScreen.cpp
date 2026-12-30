@@ -17,9 +17,11 @@ EditorScreen::EditorScreen(
     faceId(faceId),
     preview(std::make_unique<editor::Preview>()) {}
 
-EditorScreen::~EditorScreen() = default;
+EditorScreen::~EditorScreen() { releaseResources(); }
 
 void EditorScreen::setFace(editor::EditorId editor, editor::NodeId face) {
+    if (editorId == editor && faceId == face) return;
+    releaseResources();
     editorId = editor;
     faceId = face;
 }
@@ -28,27 +30,27 @@ gauge::GaugeFace* EditorScreen::resolveFace() const {
     return editors.getFace(editorId, faceId);
 }
 
-void EditorScreen::onShow(context::Context& ctx) {
-    if (auto* face = resolveFace()) preview->prepare(editors, ctx, editorId, faceId, *face);
+bool EditorScreen::prepare(context::Context& ctx) {
+    ready = preview->prepare(editors, ctx, editorId, faceId);
+    return ready;
 }
 
-void EditorScreen::onHide(context::Context&) {}
+void EditorScreen::releaseResources() noexcept {
+    preview->release(editors);
+    ready = false;
+}
 
 void EditorScreen::update(context::Context& ctx, std::chrono::microseconds delta) {
-    gauge::GaugeFace* face = resolveFace();
-    if (!face) return;
-
-    preview->prepare(editors, ctx, editorId, faceId, *face);
-    face->update(delta);
+    if (prepare(ctx)) resolveFace()->update(delta);
 }
 
 void EditorScreen::draw(context::Context& ctx, graphics::Graphics& g) {
-    gauge::GaugeFace* face = resolveFace();
-    if (!face) return;
-
-    preview->prepare(editors, ctx, editorId, faceId, *face);
-    face->layout(g);
-    face->draw(g);
+    if (auto* face = ready ? resolveFace() : nullptr) {
+        face->layout(g);
+        face->draw(g);
+    } else {
+        g.fillAll(ctx.getBackgroundColor());
+    }
 }
 
 } // namespace mg

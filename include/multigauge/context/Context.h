@@ -58,8 +58,11 @@ public:
 
     //----------[ SCREEN ]----------//
 
-    void clearScreen();
+    /// Deactivate and release the active screen while the backend is alive. Idempotent.
+    void clearScreen() noexcept;
 
+    /// Prepare and activate a candidate. On failure, restore the suspended screen if possible.
+    /// A null candidate leaves the active screen untouched. If restoration fails, clear it.
     bool setScreen(OwnedScreen screen);
 
     Screen* getScreen();

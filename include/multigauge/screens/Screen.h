@@ -26,12 +26,16 @@ public:
 
     //----------[ LIFECYCLE ]----------//
 
-    virtual void onShow(context::Context& context) {};
-    /// Prepare before activation. Existing screen types retain onShow behavior.
-    virtual bool prepare(context::Context& context) { onShow(context); return true; }
-    /// Suspend backend resources without discarding restorable definition/state.
+    /// Acquire resources before activation or restore them after suspension. False or an
+    /// exception rejects preparation. The context releases any partial resources.
+    virtual bool prepare(context::Context& context) { return true; }
+    /// Called exactly once after successful activation, never during restoration.
+    virtual void onShow(context::Context& context) noexcept {}
+    /// Idempotently release backend resources, retaining restorable definition/state.
     virtual void releaseResources() noexcept {}
-    virtual void onHide(context::Context& context) {};
+    /// Called exactly once for each activated screen, possibly after suspension.
+    /// Callbacks run on the context owner; they must not reenter screen or context mutation.
+    virtual void onHide(context::Context& context) noexcept {}
 
     /// @brief Handles a navigation action from a bound control port.
     /// @return The result that the context manager should apply.
