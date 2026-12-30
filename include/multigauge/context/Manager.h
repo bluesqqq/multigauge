@@ -20,7 +20,7 @@ using ContextId = GenerationalHandle<struct ContextTag>;
 
 namespace context {
 
-/// @brief Owns graphics contexts, installed screens, and frame dispatch for one runtime.
+/// @brief Owns address-stable render contexts, installed screens, and frame dispatch for one runtime.
 class Manager {
 public:
     //----------[ CTOR + DTOR ]----------//
@@ -32,11 +32,14 @@ public:
         io::Logger* logger = nullptr
     );
     ~Manager();
+    Manager(const Manager&) = delete;
+    Manager& operator=(const Manager&) = delete;
 
     //----------[ REGISTRY ]----------//
 
-    /// @brief Adds a context linked to a graphics context.
-    /// @return A `ContextId` handle to the context.
+    /// @brief Registers one render context per initialized graphics backend.
+    /// The host keeps the backend alive until the context is removed or the manager is destroyed.
+    /// @return A context handle, or an invalid handle for a duplicate backend or failed allocation.
     [[nodiscard]] ContextId add(graphics::GraphicsContext& graphics);
 
     /// @brief Removes a registered context.
@@ -78,7 +81,7 @@ private:
     std::string root_;
     const graphics::UserPalette& palette_;
     io::Logger* logger_;
-    HandlePool<Context, ContextId> contexts_;
+    HandlePool<std::unique_ptr<Context>, ContextId> contexts_;
 };
 
 } // namespace context

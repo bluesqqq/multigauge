@@ -1,6 +1,9 @@
 #include "ClayTestContext.h"
 #include "MemoryFileSystem.h"
 #include "ProviderLifetimeFixture.h"
+#include "TextGraphicsContext.h"
+#include <multigauge/context/Manager.h>
+#include <multigauge/graphics/UserPalette.h>
 #include <multigauge/gauge/GaugeFace.h>
 #include <multigauge/container/GenerationalHandle.h>
 #include <multigauge/container/HandlePool.h>
@@ -182,6 +185,41 @@ bool poolInsertionFailures(bool reuse) {
     return false;
 }
 
+bool contextRegistrationFailures() {
+    unsigned failures = 0;
+    for (int allocation = 0; allocation < 32; ++allocation) {
+        mg::test::MemoryFileSystem fs;
+        mg::graphics::UserPalette palette;
+        TextGraphicsContext first, second;
+        const int before = liveAllocations;
+        bool inserted = false;
+        {
+            mg::context::Manager manager(fs, "/long-runtime-storage-root", palette);
+            const auto survivor = manager.add(first);
+            if (!survivor.valid()) return false;
+            failAfter = allocation;
+            auto added = manager.add(second);
+            failAfter = -1;
+            inserted = added.valid();
+            if (!inserted) {
+                ++failures;
+                if (manager.count() != 1 || !manager.has(survivor)) return false;
+                added = manager.add(second);
+            }
+            if (!added.valid() || manager.count() != 2 || !manager.has(survivor) ||
+                !manager.has(added) || manager.add(second).valid()) return false;
+            if (!manager.remove(added) || !manager.has(survivor)) return false;
+        }
+        if (liveAllocations != before) return false;
+        if (inserted) {
+            std::printf("Context object size: %zu bytes; registration failure checkpoints: %u\n",
+                        sizeof(mg::context::Context), failures);
+            return failures >= 2;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 int main() {
@@ -200,6 +238,10 @@ int main() {
     }
     if (!poolInsertionFailures(false) || !poolInsertionFailures(true)) {
         std::fprintf(stderr, "Handle pool insertion failure damaged membership or invalidation\n");
+        return 1;
+    }
+    if (!contextRegistrationFailures()) {
+        std::fprintf(stderr, "Context registration failure damaged the manager or leaked resources\n");
         return 1;
     }
     // Construct the fixture before injection. Small standard-library debug

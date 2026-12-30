@@ -19,7 +19,7 @@ class Context {
 public:
     //----------[ CTOR + DTOR ]----------//
 
-    /// The optional logger is borrowed for this context and its asset manager.
+    /// The graphics backend, filesystem, palette and optional logger must outlive this context.
     Context(
         graphics::GraphicsContext& graphicsContext,
         io::FileSystem& fs,
@@ -32,8 +32,8 @@ public:
 
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
-    Context(Context&&) noexcept = default;
-    Context& operator=(Context&&) noexcept = default;
+    Context(Context&&) = delete;
+    Context& operator=(Context&&) = delete;
 
 
     //----------[ GRAPHICS ]----------//
