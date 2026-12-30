@@ -27,7 +27,8 @@ public:
     //----------[ LIFECYCLE ]----------//
 
     /// Acquire resources before activation or restore them after suspension. False or an
-    /// exception rejects preparation. The context releases any partial resources.
+    /// exception (on targets with exception catching enabled) rejects preparation.
+    /// The context releases any partial resources.
     virtual bool prepare(context::Context& context) { return true; }
     /// Called exactly once after successful activation, never during restoration.
     virtual void onShow(context::Context& context) noexcept {}

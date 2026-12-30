@@ -130,19 +130,25 @@ TEST_CASE("failed candidates release partial resources and restore without activ
     CHECK(trace.view() == "APASARBPBRBDAP");
     CHECK(trace.resources == 1);
 
+    // The default Emscripten build does not catch C++ exceptions. Its false-return
+    // paths are exercised here, while native builds also inject thrown allocation failures.
+#ifndef __EMSCRIPTEN__
+    trace.length = 0;
     auto outOfMemory = std::make_unique<TrackedScreen>(trace, 'C');
     outOfMemory->preparation = TrackedScreen::Preparation::OutOfMemory;
     CHECK_FALSE(context.setScreen(std::move(outOfMemory)));
     CHECK(context.getScreen() == previous);
-    CHECK(trace.view() == "APASARBPBRBDAPARCPCRCDAP");
+    CHECK(trace.view() == "ARCPCRCDAP");
     CHECK(trace.resources == 1);
+#endif
 
+    trace.length = 0;
     previous->preparation = TrackedScreen::Preparation::Reject;
     auto failed = std::make_unique<TrackedScreen>(trace, 'D');
-    failed->preparation = TrackedScreen::Preparation::OutOfMemory;
+    failed->preparation = TrackedScreen::Preparation::Reject;
     CHECK_FALSE(context.setScreen(std::move(failed)));
     CHECK(context.getScreen() == nullptr);
-    CHECK(trace.view() == "APASARBPBRBDAPARCPCRCDAPARDPDRDDAPAHARAD");
+    CHECK(trace.view() == "ARDPDRDDAPAHARAD");
     CHECK(trace.resources == 0);
     CHECK(trace.callbacksSawActiveScreen);
     context.clearScreen();
