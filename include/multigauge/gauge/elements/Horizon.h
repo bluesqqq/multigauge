@@ -16,7 +16,7 @@ public:
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
 
     /// @brief Advances the horizon state.
-    void update(std::chrono::microseconds) override;
+    void update(std::chrono::microseconds, const ValueRegistry&) override;
 
 private:
     int horizonDensityVertical_ = 25;

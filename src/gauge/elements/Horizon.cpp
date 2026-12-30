@@ -61,7 +61,7 @@ void Horizon::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds)
     }
 }
 
-void Horizon::update(std::chrono::microseconds) {
+void Horizon::update(std::chrono::microseconds, const ValueRegistry&) {
     xPosition_ -= 0.01f;
 }
 } // namespace mg::gauge

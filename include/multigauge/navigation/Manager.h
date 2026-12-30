@@ -25,7 +25,8 @@ class Manager {
 public:
     Manager(
         context::Manager& contexts,
-        package::Manager& packages
+        package::Manager& packages,
+        const ValueRegistry& values
 #if MG_BUILD_EDITOR
         , editor::Manager& editors
 #endif
@@ -57,6 +58,7 @@ private:
 
     context::Manager& contexts_;
     package::Manager& packages_;
+    const ValueRegistry& values_;
 #if MG_BUILD_EDITOR
     editor::Manager& editors_;
 #endif

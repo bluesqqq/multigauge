@@ -58,34 +58,34 @@ bool writeElementHierarchy(json::ObjectWriter& object,
            });
 }
 
-Element::OwnedElement decodeElementDefinition(json::Reader value) {
+Element::OwnedElement decodeElementDefinition(json::Reader value, const ValueRegistry* values) {
     if (!value.isObject()) return {};
 
     std::string_view type;
     if (!value.member(TYPE_KEY).read(type) || type.empty()) return {};
 
     Element::OwnedElement element = Element::registry().create(type);
-    if (!element || !element->loadProperties(value)) return {};
+    if (!element || !element->loadProperties(value, values)) return {};
     return element;
 }
 
-bool setPropertyPath(::mg::PropertyObject& object, const std::string& path, json::Reader value) {
+bool setPropertyPath(::mg::PropertyObject& object, const std::string& path, json::Reader value, const ValueRegistry* values) {
     ::mg::PropertyObject* owner = nullptr;
     const ::mg::Property* property = nullptr;
     return object.resolvePath(path, owner, property) && owner && property &&
-           owner->setProperty(property->key, value);
+           owner->setProperty(property->key, value, values);
 }
 
-bool mutateCollectionPath(::mg::PropertyObject& object, const std::string& path, json::Reader operation) {
+bool mutateCollectionPath(::mg::PropertyObject& object, const std::string& path, json::Reader operation, const ValueRegistry* values) {
     ::mg::PropertyObject* owner = nullptr;
     const ::mg::Property* property = nullptr;
     return object.resolvePath(path, owner, property) && owner && property && property->meta.collection &&
-           property->meta.collection->mutate && property->meta.collection->mutate(owner, operation);
+           property->meta.collection->mutate && property->meta.collection->mutate(owner, operation, values);
 }
 
 bool setPropertyPaths(
     ::mg::PropertyObject& object,
-    const std::vector<PropertyUpdate>& updates
+    const std::vector<PropertyUpdate>& updates, const ValueRegistry* values
 ) {
     if (updates.empty()) return false;
 
@@ -114,14 +114,14 @@ bool setPropertyPaths(
         json::Document value = json::parse(update.json);
         if (!value.valid() ||
             !object.resolvePath(update.path, owner, property) || !owner || !property ||
-            !property->meta.validate || !property->meta.validate(owner, value.root())) {
+            !property->meta.validate || !property->meta.validate(owner, value.root(), values)) {
             return false;
         }
         resolved.push_back({owner, property, std::move(value)});
     }
 
     for (const ResolvedUpdate& update : resolved)
-        if (!update.owner->setProperty(update.property->key, update.value.root())) return false;
+        if (!update.owner->setProperty(update.property->key, update.value.root(), values)) return false;
     return true;
 }
 
@@ -129,7 +129,7 @@ template <typename WriteIdentity>
 Result getPropertyInspector(
     const ::mg::PropertyObject& object,
     const std::string& path,
-    WriteIdentity&& writeIdentity
+    const ValueRegistry* values, WriteIdentity&& writeIdentity
 ) {
     if (path.empty()) return Error("Invalid property path");
 
@@ -144,7 +144,7 @@ Result getPropertyInspector(
         return writeIdentity(output) &&
                output.write("path", path) &&
                output.writeValue("property", [&](json::Writer& metadata) {
-                   return owner->writePropertyMeta(metadata, *property);
+                   return owner->writePropertyMeta(metadata, *property, values);
                });
     }) ? std::move(result) : Error("Failed to get property inspector metadata");
 }
@@ -154,7 +154,7 @@ Result getCollectionItemInspector(
     const ::mg::PropertyObject& object,
     const std::string& path,
     std::size_t index,
-    WriteIdentity&& writeIdentity
+    const ValueRegistry* values, WriteIdentity&& writeIdentity
 ) {
     if (path.empty()) return Error("Invalid collection property path");
 
@@ -172,7 +172,7 @@ Result getCollectionItemInspector(
                output.write("path", path) &&
                output.write("index", static_cast<std::uint64_t>(index)) &&
                output.writeValue("item", [&](json::Writer& metadata) {
-                   return property->meta.collection->getItem(owner, index, metadata);
+                   return property->meta.collection->getItem(owner, index, metadata, values);
                });
     }) ? std::move(result) : Error("Invalid collection item index");
 }
@@ -391,7 +391,7 @@ bool Editor::restorePackage(const std::string& text) {
         }
 
         auto value = std::make_unique<GaugeFace>();
-        if (!value->load(json::getObjectMember(entry, "face"))) return false;
+        if (!value->load(json::getObjectMember(entry, "face"), values_)) return false;
         loaded.push_back({id, {std::move(name)}, std::move(value)});
         nextId = std::max(nextId, static_cast<FaceId>(id + 1));
     }
@@ -428,7 +428,7 @@ std::string Editor::exportPackage() const {
                                               "face",
                                               [&](json::ObjectWriter& faceObject) {
                                                   return entry.face->savePropertyMembers(
-                                                      faceObject);
+                                                      faceObject, values_);
                                               });
                                }))
                                return false;
@@ -475,7 +475,7 @@ Result Editor::createFace(const std::string& text, FacePlacement where) {
             if (!document.valid() || !document.root().isObject()) return false;
 
             auto value = std::make_unique<GaugeFace>();
-            if (!value->load(document.root())) return false;
+            if (!value->load(document.root(), values_)) return false;
 
             faces_.insert(faces_.begin() + clampIndex(where.index, faces_.size()),
                           {
@@ -530,7 +530,7 @@ Result Editor::serializeFace(FaceId id) const {
 
     json::Document document = json::object();
     json::Writer faceWriter = document.writer();
-    if (!value->save(faceWriter)) return Error("Failed to serialize face");
+    if (!value->save(faceWriter, values_)) return Error("Failed to serialize face");
 
     Result result = OkObject();
     json::Writer writer = result.data.writer();
@@ -548,7 +548,7 @@ Result Editor::createElement(const ElementPlacement& where, const std::string& t
             const json::Document document = json::parse(text);
             if (!owner || !document.valid()) return false;
 
-            Element::OwnedElement element = decodeElementDefinition(document.root());
+            Element::OwnedElement element = decodeElementDefinition(document.root(), values_);
             if (!element) return false;
 
             created = owner->addElement(std::move(element));
@@ -616,7 +616,7 @@ Result Editor::replaceElement(ElementRef reference, const std::string& text) {
                       GaugeFace* owner = face(reference.faceId);
                       const json::Document document = json::parse(text);
                       if (!owner || !document.valid()) return false;
-                      Element::OwnedElement replacement = decodeElementDefinition(document.root());
+                      Element::OwnedElement replacement = decodeElementDefinition(document.root(), values_);
                       return replacement &&
                              owner->replaceElement(reference.handle, std::move(replacement));
                   })
@@ -630,7 +630,7 @@ Result Editor::serializeElement(ElementRef reference) const {
 
     json::Document document = json::object();
     json::Writer elementWriter = document.writer();
-    if (!value->saveProperties(elementWriter)) return Error("Failed to serialize element");
+    if (!value->saveProperties(elementWriter, values_)) return Error("Failed to serialize element");
 
     Result result = OkObject();
     json::Writer writer = result.data.writer();
@@ -648,7 +648,7 @@ Result Editor::setFaceProperty(FaceId id, const std::string& path, const std::st
                       GaugeFace* value = face(id);
                       const json::Document document = json::parse(text);
                       return value && document.valid() &&
-                             setPropertyPath(*value, path, document.root());
+                             setPropertyPath(*value, path, document.root(), values_);
                   })
                ? OkObject()
                : Error("Failed to set face property");
@@ -658,7 +658,7 @@ Result Editor::setFaceProperties(FaceId id, const std::vector<PropertyUpdate>& u
     if (!face(id) || updates.empty()) return Error("Invalid face property updates");
     return commit("set face properties", [this, id, updates]() {
         GaugeFace* value = face(id);
-        return value && setPropertyPaths(*value, updates);
+        return value && setPropertyPaths(*value, updates, values_);
     }) ? OkObject() : Error("Failed to set face properties");
 }
 
@@ -670,7 +670,7 @@ Editor::setElementProperty(ElementRef reference, const std::string& path, const 
                       Element* value = element(reference);
                       const json::Document document = json::parse(text);
                       return value && document.valid() &&
-                             setPropertyPath(*value, path, document.root());
+                             setPropertyPath(*value, path, document.root(), values_);
                   })
                ? OkObject()
                : Error("Failed to set element property");
@@ -680,7 +680,7 @@ Result Editor::setElementProperties(ElementRef reference, const std::vector<Prop
     if (!element(reference) || updates.empty()) return Error("Invalid element property updates");
     return commit("set element properties", [this, reference, updates]() {
         Element* value = element(reference);
-        return value && setPropertyPaths(*value, updates);
+        return value && setPropertyPaths(*value, updates, values_);
     }) ? OkObject() : Error("Failed to set element properties");
 }
 
@@ -689,7 +689,7 @@ Result Editor::mutateFaceCollection(FaceId id, const std::string& path, const st
     return commit("mutate face collection", [this, id, path, text]() {
         GaugeFace* value = face(id);
         const json::Document document = json::parse(text);
-        return value && document.valid() && mutateCollectionPath(*value, path, document.root());
+        return value && document.valid() && mutateCollectionPath(*value, path, document.root(), values_);
     }) ? OkObject() : Error("Failed to mutate face collection");
 }
 
@@ -698,7 +698,7 @@ Result Editor::mutateElementCollection(ElementRef reference, const std::string& 
     return commit("mutate element collection", [this, reference, path, text]() {
         Element* value = element(reference);
         const json::Document document = json::parse(text);
-        return value && document.valid() && mutateCollectionPath(*value, path, document.root());
+        return value && document.valid() && mutateCollectionPath(*value, path, document.root(), values_);
     }) ? OkObject() : Error("Failed to mutate element collection");
 }
 
@@ -716,7 +716,7 @@ Result Editor::getFaceProperty(FaceId id, const std::string& path) const {
     return writer.writeObject([&](json::ObjectWriter& object) {
         return object.write("id", static_cast<std::uint64_t>(id)) && object.write("path", path) &&
                object.writeValue("value", [&](json::Writer& propertyWriter) {
-                   return owner->getProperty(property->key, propertyWriter);
+                   return owner->getProperty(property->key, propertyWriter, values_);
                });
     })
                ? std::move(result)
@@ -742,7 +742,7 @@ Result Editor::getElementProperty(ElementRef reference, const std::string& path)
                    }) &&
                object.write("path", path) &&
                object.writeValue("value", [&](json::Writer& propertyWriter) {
-                   return owner->getProperty(property->key, propertyWriter);
+                   return owner->getProperty(property->key, propertyWriter, values_);
                });
     })
                ? std::move(result)
@@ -758,7 +758,7 @@ Result Editor::getFaceInspector(FaceId id) const {
     return writer.writeObject([&](json::ObjectWriter& object) {
         if (!object.write("id", static_cast<std::uint64_t>(id))) return false;
         return object.writeValue("inspector", [&](json::Writer& inspector) {
-            return value->writeInspectorMeta(inspector);
+            return value->writeInspectorMeta(inspector, values_);
         });
     })
                ? std::move(result) : Error("Failed to get face inspector");
@@ -768,7 +768,7 @@ Result Editor::getFacePropertyInspector(FaceId id, const std::string& path) cons
     const GaugeFace* value = face(id);
     if (!value) return Error("Invalid face id");
 
-    return getPropertyInspector(*value, path, [&](json::ObjectWriter& object) {
+    return getPropertyInspector(*value, path, values_, [&](json::ObjectWriter& object) {
         return object.write("id", static_cast<std::uint64_t>(id));
     });
 }
@@ -777,7 +777,7 @@ Result Editor::getFaceCollectionItemInspector(FaceId id, const std::string& path
     const GaugeFace* value = face(id);
     if (!value) return Error("Invalid face id");
 
-    return getCollectionItemInspector(*value, path, index, [&](json::ObjectWriter& object) {
+    return getCollectionItemInspector(*value, path, index, values_, [&](json::ObjectWriter& object) {
         return object.write("id", static_cast<std::uint64_t>(id));
     });
 }
@@ -794,7 +794,7 @@ Result Editor::getElementInspector(ElementRef reference) const {
             }))
             return false;
         return object.writeValue("inspector", [&](json::Writer& inspector) {
-            return value->writeInspectorMeta(inspector);
+            return value->writeInspectorMeta(inspector, values_);
         });
     })
                ? std::move(result) : Error("Failed to get element inspector");
@@ -804,7 +804,7 @@ Result Editor::getElementPropertyInspector(ElementRef reference, const std::stri
     const Element* value = element(reference);
     if (!value) return Error("Invalid element");
 
-    return getPropertyInspector(*value, path, [&](json::ObjectWriter& object) {
+    return getPropertyInspector(*value, path, values_, [&](json::ObjectWriter& object) {
         return object.writeValue("element", [&](json::Writer& referenceWriter) {
             return writeHandle(referenceWriter, reference.faceId, reference.handle);
         });
@@ -819,7 +819,7 @@ Result Editor::getElementCollectionItemInspector(
     const Element* value = element(reference);
     if (!value) return Error("Invalid element");
 
-    return getCollectionItemInspector(*value, path, index, [&](json::ObjectWriter& object) {
+    return getCollectionItemInspector(*value, path, index, values_, [&](json::ObjectWriter& object) {
         return object.writeValue("element", [&](json::Writer& referenceWriter) {
             return writeHandle(referenceWriter, reference.faceId, reference.handle);
         });

@@ -230,16 +230,16 @@ struct ValueEmbedMetadata {
 
 inline bool appendValue(
     const ValueEmbedMetadata& metadata,
-    TextBuffer& out
+    TextBuffer& out, const ValueRegistry& values, const UnitPreferences& preferences
 ) noexcept {
-    if (!::mg::ValueRegistry::exists(metadata.value)) {
+    if (!values.exists(metadata.value)) {
         return false;
     }
 
-    const ::mg::UnitType* unitType = ::mg::ValueRegistry::unit(metadata.value);
+    const ::mg::UnitType* unitType = values.unit(metadata.value);
     if (!unitType) return false;
 
-    const UnitIndex displayUnit = metadata.preferredUnit ? UnitPreferences::get(unitType) : metadata.unit;
+    const UnitIndex displayUnit = metadata.preferredUnit ? preferences.get(unitType) : metadata.unit;
     const bool fullName =
         (metadata.flags & NoAbbreviation) != 0;
 
@@ -273,13 +273,13 @@ inline bool appendValue(
                 ? 0
                 : static_cast<uint8_t>(metadata.decimals);
 
-        const float minimum = ::mg::ValueRegistry::minimum(metadata.value);
-        const float maximum = ::mg::ValueRegistry::maximum(metadata.value);
+        const float minimum = values.minimum(metadata.value);
+        const float maximum = values.maximum(metadata.value);
         const float span = maximum - minimum;
 
         return out.appendFloat(
                    (span == 0.0F ? 50.0F :
-                    ((::mg::ValueRegistry::value(metadata.value) - minimum) / span) * 100.0F),
+                    ((values.value(metadata.value) - minimum) / span) * 100.0F),
                    decimals
                ) &&
                out.append(
@@ -295,10 +295,10 @@ inline bool appendValue(
 
     const float shown =
         (metadata.flags & Minimum) != 0
-            ? unitType->convertFromBase(::mg::ValueRegistry::minimum(metadata.value), displayUnit)
+            ? unitType->convertFromBase(values.minimum(metadata.value), displayUnit)
             : (metadata.flags & Maximum) != 0
-                ? unitType->convertFromBase(::mg::ValueRegistry::maximum(metadata.value), displayUnit)
-                : unitType->convertFromBase(::mg::ValueRegistry::value(metadata.value), displayUnit);
+                ? unitType->convertFromBase(values.maximum(metadata.value), displayUnit)
+                : unitType->convertFromBase(values.value(metadata.value), displayUnit);
 
     const uint8_t decimals =
         metadata.decimals < 0
@@ -322,7 +322,7 @@ inline bool appendValue(
 
 inline bool parseValue(
     std::string_view inner,
-    ValueEmbedMetadata& metadata
+    ValueEmbedMetadata& metadata, const ValueRegistry& values
 ) noexcept {
     const Spec spec = parseValueSpec(inner);
 
@@ -330,7 +330,7 @@ inline bool parseValue(
         return false;
     }
 
-    metadata.value = ::mg::ValueRegistry::resolve(spec.name);
+    metadata.value = values.resolve(spec.name);
 
     if (!metadata.value.valid()) {
         return false;
@@ -340,7 +340,7 @@ inline bool parseValue(
      * Reject invalid unit indices instead of relying on separate fallback
      * behavior in Value and UnitType.
      */
-    const ::mg::UnitType* unitType = ::mg::ValueRegistry::unit(metadata.value);
+    const ::mg::UnitType* unitType = values.unit(metadata.value);
     if (!unitType || !unitType->unit(spec.unit)) {
         return false;
     }
@@ -362,9 +362,7 @@ public:
     EmbeddedText() = default;
 
     explicit EmbeddedText(std::string source)
-        : source_(std::move(source)) {
-        rebuildCache();
-    }
+        : source_(std::move(source)) {}
 
     EmbeddedText(const EmbeddedText&) = default;
     EmbeddedText(EmbeddedText&&) noexcept = default;
@@ -383,19 +381,19 @@ public:
     }
 
     [[nodiscard]]
-    bool hasEmbeds() const noexcept {
-        refreshBindings();
+    bool hasEmbeds(const ValueRegistry& values) const noexcept {
+        refreshBindings(values);
         return embedCount_ != 0;
     }
 
     void setSource(std::string source) {
         source_ = std::move(source);
-        rebuildCache();
+        registry_ = nullptr;
     }
 
     [[nodiscard]]
-    bool render(TextBuffer& out) const noexcept {
-        refreshBindings();
+    bool render(TextBuffer& out, const ValueRegistry& values, const UnitPreferences& preferences) const noexcept {
+        refreshBindings(values);
         out.clear();
 
         /*
@@ -419,7 +417,7 @@ public:
                 return false;
             }
 
-            if (!detail::appendValue(embeds_[i], out)) {
+            if (!detail::appendValue(embeds_[i], out, values, preferences)) {
                 return false;
             }
         }
@@ -437,12 +435,13 @@ public:
     }
 
 private:
-    void refreshBindings() const noexcept {
-        if (registryRevision_ != ValueRegistry::definitionRevision()) rebuildCache();
+    void refreshBindings(const ValueRegistry& values) const noexcept {
+        if (registry_ != &values || registryRevision_ != values.definitionRevision()) rebuildCache(values);
     }
 
-    void rebuildCache() const noexcept {
-        registryRevision_ = ValueRegistry::definitionRevision();
+    void rebuildCache(const ValueRegistry& values) const noexcept {
+        registry_ = &values;
+        registryRevision_ = values.definitionRevision();
         embedCount_ = 0;
         literalFallback_ = false;
 
@@ -478,7 +477,7 @@ private:
                     close - cursor - 1
                 );
 
-            if (!detail::parseValue(inner, metadata)) {
+            if (!detail::parseValue(inner, metadata, values)) {
                 ++cursor;
                 continue;
             }
@@ -538,6 +537,7 @@ private:
 
     mutable uint8_t embedCount_ = 0;
     mutable bool literalFallback_ = false;
+    mutable const ValueRegistry* registry_ = nullptr;
     mutable std::uint64_t registryRevision_ = 0;
 };
 

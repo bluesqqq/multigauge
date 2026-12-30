@@ -21,8 +21,8 @@ protected:
     }
 };
 
-ColorResolver::Frame makeFrame(ColorFrame& frame, ColorResolver& resolver, UserPalette& palette) {
-    frame.refresh(std::chrono::microseconds{}, palette);
+ColorResolver::Frame makeFrame(ColorFrame& frame, ColorResolver& resolver, UserPalette& palette, const mg::ValueRegistry& valueRegistry, const mg::UnitPreferences& unitPreferences) {
+    frame.refresh(std::chrono::microseconds{}, palette, valueRegistry, unitPreferences);
     return resolver.beginFrame(frame);
 }
 
@@ -56,10 +56,12 @@ TEST_CASE("color resolver requires a live frame token") {
 }
 
 TEST_CASE("color resolver detects recursive definitions deterministically") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     ColorFrame frame;
     ColorResolver resolver;
     UserPalette palette;
-    const auto token = makeFrame(frame, resolver, palette);
+    const auto token = makeFrame(frame, resolver, palette, valueRegistry, unitPreferences);
     RecursiveColor color;
     const rgba resolved = token.resolve(color);
     CHECK(resolved.r == 0);
@@ -69,10 +71,12 @@ TEST_CASE("color resolver detects recursive definitions deterministically") {
 }
 
 TEST_CASE("color resolver never allocates while resolving") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     ColorFrame frame;
     UserPalette palette;
     ColorResolver resolver(1);
-    const auto token = makeFrame(frame, resolver, palette);
+    const auto token = makeFrame(frame, resolver, palette, valueRegistry, unitPreferences);
     StaticColor first(rgba{1, 2, 3, 255});
     StaticColor second(rgba{4, 5, 6, 255});
 
@@ -83,30 +87,32 @@ TEST_CASE("color resolver never allocates while resolving") {
 }
 
 TEST_CASE("value colors use an indexed frame snapshot and normalized ramps") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     const auto rpm = mg::ValueRegistry::handle(mg::BuiltInValue::engineRPM);
 
     ColorTimeline ramp;
     REQUIRE(ramp.addKeyframe(rgba{0, 0, 0, 255}, 0.0F));
     REQUIRE(ramp.addKeyframe(rgba{255, 0, 0, 255}, 1.0F));
-    ValueColor color(mg::ValueRef(rpm), std::move(ramp));
+    ValueColor color(mg::ValueRef(valueRegistry, rpm), std::move(ramp));
 
-    REQUIRE(mg::ValueRegistry::set(rpm, mg::ValueRegistry::minimum(rpm)));
+    REQUIRE(valueRegistry.set(rpm, valueRegistry.minimum(rpm)));
     ColorFrame frame;
     ColorResolver resolver;
     UserPalette palette;
-    auto token = makeFrame(frame, resolver, palette);
+    auto token = makeFrame(frame, resolver, palette, valueRegistry, unitPreferences);
     const rgba first = token.resolve(color);
 
     // Mutation after the snapshot cannot affect this frame.
-    REQUIRE(mg::ValueRegistry::set(rpm, mg::ValueRegistry::maximum(rpm)));
+    REQUIRE(valueRegistry.set(rpm, valueRegistry.maximum(rpm)));
     const rgba sameFrame = token.resolve(color);
     CHECK(sameFrame.r == first.r);
 
-    token = makeFrame(frame, resolver, palette);
+    token = makeFrame(frame, resolver, palette, valueRegistry, unitPreferences);
     const rgba nextFrame = token.resolve(color);
     CHECK(first.r == 0);
     CHECK(nextFrame.r == 255);
-    REQUIRE(mg::ValueRegistry::invalidate(rpm));
+    REQUIRE(valueRegistry.invalidate(rpm));
 }
 
 TEST_CASE("color ramps serialize complete normalized nested definitions") {

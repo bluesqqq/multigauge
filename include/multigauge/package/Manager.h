@@ -31,6 +31,8 @@ struct PackageSummary {
 
 } // namespace mg
 
+namespace mg { class ValueRegistry; }
+
 namespace mg::package {
 
 /// Manages installed package storage under the configured data root.
@@ -40,7 +42,7 @@ public:
     /// @param fs File system used for package storage.
     /// @param dataRoot Base directory for package data.
     /// @param logger Optional borrowed sink, kept alive through manager destruction.
-    Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy = {}, io::Logger* logger = nullptr);
+    Manager(io::FileSystem& fs, std::string dataRoot, const ValueRegistry& values, ResourcePolicy policy = {}, io::Logger* logger = nullptr);
     const ResourcePolicy& resourcePolicy() const noexcept { return policy_; }
 
     //----------[ QUERY ]----------//
@@ -126,6 +128,7 @@ private:
     bool writeLibraryIndexFromCache() const;
 
     ResourcePolicy policy_;
+    const ValueRegistry& values_;
     io::FileSystem& fs;
     std::string dataRoot;
     io::Logger* logger_;

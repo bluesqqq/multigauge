@@ -79,13 +79,13 @@ its POSIX rename alone does not establish power-loss durability: a desktop disk
 adapter additionally needs directory fsync. Emscripten MEMFS provides atomic
 publication within a session, not persistent browser-storage durability.
 
-Display unit defaults are published through `UnitPreferences` for the built-in
-registry. ValueViews without an explicit unit and EmbeddedText without
+Display unit defaults are published through `Runtime::unitPreferences()` for the built-in
+unit types. ValueViews without an explicit unit and EmbeddedText without
 `=unitIndex` follow these defaults. Explicit units, unit indices, package JSON
 and recording formats remain unchanged. Persistence belongs to the host; the
 ESP32 UI stores its preferences independently of this core settings format.
-Runtime defaults are shared like the value registry, not per render context.
-Hosts publish them between frames. Defaults use ten atomic bytes, no recurring
+Each runtime owns its registry and display defaults, shared by its render contexts.
+Hosts publish them between frames on the runtime owner. Defaults use ten indices, no recurring
 allocation, and lookup bounded by the ten built-in groups. Unregistered unit
 types retain base-unit defaults.
 

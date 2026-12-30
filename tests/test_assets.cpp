@@ -19,6 +19,7 @@ using mg::test::MemoryFileSystem;
 } // namespace
 
 TEST_CASE("package metadata is optional except for name") {
+    mg::ValueRegistry valueRegistry;
     struct MetadataCase {
         const char* json;
         const char* author;
@@ -32,9 +33,9 @@ TEST_CASE("package metadata is optional except for name") {
     };
     for (const auto& entry : cases) {
         MemoryFileSystem fs;
-        mg::package::Manager packages(fs, "/data");
+        mg::package::Manager packages(fs, "/data", valueRegistry);
         REQUIRE(packages.importPackage(entry.json).ok);
-        mg::package::Manager restarted(fs, "/data");
+        mg::package::Manager restarted(fs, "/data", valueRegistry);
         REQUIRE(restarted.rebuildLibrary());
         REQUIRE(restarted.exportPackage("metadata").ok);
         std::vector<mg::PackageSummary> summaries;
@@ -43,7 +44,7 @@ TEST_CASE("package metadata is optional except for name") {
         CHECK(summaries.front().author == entry.author);
         CHECK(summaries.front().description == entry.description);
 
-        mg::editor::Editor editor;
+        mg::editor::Editor editor(valueRegistry);
         REQUIRE(editor.loadPackage(entry.json));
         CHECK(editor.packageInfo().name == "Metadata");
         REQUIRE(editor.setPackageInfo({"Changed", "", "Updated"}));
@@ -59,14 +60,15 @@ TEST_CASE("package metadata is optional except for name") {
              R"({"name":"P","description":7,"faces":[{"name":"Face","face":{}}]})",
              R"({"name":"P","extra":"unsupported","faces":[{"name":"Face","face":{}}]})"}) {
         MemoryFileSystem fs;
-        mg::package::Manager packages(fs, "/data");
+        mg::package::Manager packages(fs, "/data", valueRegistry);
         CHECK_FALSE(packages.importPackage(input).ok);
     }
 }
 
 TEST_CASE("package summary descriptions refresh on import rebuild and removal") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::package::Manager packages(fs, "/data");
+    mg::package::Manager packages(fs, "/data", valueRegistry);
     REQUIRE(packages.importPackage(R"({"name":"Metadata","author":"A","description":"first","faces":[{"name":"Face","face":{"children":[]}}]})").ok);
     std::vector<mg::PackageSummary> summaries;
     REQUIRE(packages.listPackages(summaries));
@@ -84,13 +86,14 @@ TEST_CASE("package summary descriptions refresh on import rebuild and removal") 
 }
 
 TEST_CASE("editor package assets survive save load and history") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     REQUIRE(editor.setAsset({"logo.png", "image/png", "AQID"}));
     REQUIRE(editor.assets().size() == 1);
     const std::string package = editor.exportPackage();
     CHECK(package.find("\"assets\"") != std::string::npos);
 
-    mg::editor::Editor restored;
+    mg::editor::Editor restored(valueRegistry);
     REQUIRE(restored.loadPackage(package));
     REQUIRE(restored.assets().size() == 1);
     CHECK(restored.assets().front().name == "logo.png");
@@ -101,7 +104,8 @@ TEST_CASE("editor package assets survive save load and history") {
 }
 
 TEST_CASE("editor refuses to remove an asset used by an image element") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     REQUIRE(editor.loadPackage(
         R"({"name":"Package","author":"Author","description":"Test","assets":[{"name":"logo.png","mediaType":"image/png","data":"AQID"}],"faces":[{"name":"Face","face":{"children":[{"type":"image","path":"logo.png"}]}}]})"));
     CHECK_FALSE(editor.removeAsset("logo.png"));
@@ -109,8 +113,9 @@ TEST_CASE("editor refuses to remove an asset used by an image element") {
 }
 
 TEST_CASE("package manager installs and exports embedded assets") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::package::Manager packages(fs, "/data");
+    mg::package::Manager packages(fs, "/data", valueRegistry);
     const std::string input = R"({"name":"Package","author":"Author","description":"Test","assets":[{"name":"logo.png","mediaType":"image/png","data":"AQID"}],"faces":[{"name":"Face","face":{"children":[]}},{"name":"Second Face","face":{"children":[]}}]})";
 
     const mg::Result imported = packages.importPackage(input);
@@ -156,10 +161,11 @@ TEST_CASE("asset manager resolves assets from an explicit package id") {
 }
 
 TEST_CASE("package installation rollback preserves committed data and retries abandoned staging") {
+    mg::ValueRegistry valueRegistry;
     const std::string input = R"({"name":"Safe","author":"A","description":"D","faces":[{"name":"Face","face":{}}]})";
     for (int fault = 0; fault < 5; ++fault) {
         MemoryFileSystem fs;
-        mg::package::Manager manager(fs, "/data");
+        mg::package::Manager manager(fs, "/data", valueRegistry);
         REQUIRE(manager.importPackage(input).ok);
         const auto original = fs.files;
         if (fault == 0) fs.writeBudget = 1;
@@ -169,7 +175,7 @@ TEST_CASE("package installation rollback preserves committed data and retries ab
         if (fault == 4) { fs.writeBudget = 1; fs.failRemove = true; }
         CHECK_FALSE(manager.importPackage(input).ok);
         fs.writeBudget.reset(); fs.failFlush = fs.failClose = fs.failRename = fs.failRemove = false;
-        mg::package::Manager reboot(fs, "/data");
+        mg::package::Manager reboot(fs, "/data", valueRegistry);
         REQUIRE(reboot.rebuildLibrary());
         CHECK(reboot.exportPackage("safe").ok);
         for (const auto& [path, bytes] : original) {
@@ -180,11 +186,12 @@ TEST_CASE("package installation rollback preserves committed data and retries ab
     }
 }
 TEST_CASE("startup removes only marked uncommitted installs and reserves all occupied identifiers") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
     REQUIRE(fs.writeText("/data/packages/orphan/.installing", ""));
     REQUIRE(fs.writeText("/data/packages/orphan/faces/face.json", "{}"));
     REQUIRE(fs.writeText("/data/packages/occupied/keep", "legacy data"));
-    mg::package::Manager manager(fs, "/data");
+    mg::package::Manager manager(fs, "/data", valueRegistry);
     REQUIRE(manager.rebuildLibrary());
     CHECK_FALSE(fs.exists("/data/packages/orphan"));
     CHECK(fs.exists("/data/packages/occupied/keep"));
@@ -193,10 +200,11 @@ TEST_CASE("startup removes only marked uncommitted installs and reserves all occ
 }
 
 TEST_CASE("package policy rejects unreadable documents and invalid known properties") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
     mg::ResourcePolicy policy;
     policy.maxDocumentBytes = 128;
-    mg::package::Manager packages(fs, "/data", policy);
+    mg::package::Manager packages(fs, "/data", valueRegistry, policy);
     CHECK_FALSE(packages.importPackage(R"({"name":"P","author":"A","description":"","faces":[{"name":"F","face":{"children":[{"type":"text","text":27}]}}]})").ok);
     const auto text = std::string(200, 'x');
     CHECK_FALSE(packages.importPackage("{\"name\":\"P\",\"author\":\"A\",\"description\":\""+text+"\",\"faces\":[{\"name\":\"F\",\"face\":{}}]}").ok);
@@ -205,14 +213,15 @@ TEST_CASE("package policy rejects unreadable documents and invalid known propert
 }
 
 TEST_CASE("face policy rejects excessive tree and aggregate tick work") {
+    mg::ValueRegistry valueRegistry;
     mg::ResourcePolicy policy;
     policy.maxElements = 2;
     policy.maxTreeDepth = 1;
     mg::gauge::GaugeFace face(policy);
     auto tree = mg::json::parse(R"({"children":[{"type":"frame","children":[{"type":"text"}]}]})");
-    CHECK_FALSE(face.load(tree.root()));
+    CHECK_FALSE(face.load(tree.root(), &valueRegistry));
     auto ticks = mg::json::parse(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":2147483647}}}]}]})");
-    CHECK_FALSE(face.load(ticks.root()));
+    CHECK_FALSE(face.load(ticks.root(), &valueRegistry));
 }
 
 #include "TextGraphicsContext.h"
@@ -251,13 +260,15 @@ std::string previewPackage(const std::string& png) {
 }
 
 TEST_CASE("editor face preview owns native resources for only one active rendering binding") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     PreviewGraphics first, second;
-    mg::editor::Manager editors;
-    mg::package::Manager packages(fs, "/data");
-    mg::context::Manager contexts(fs, "/data", palette);
-    mg::navigation::Manager navigation(contexts, packages, editors);
+    mg::editor::Manager editors(valueRegistry);
+    mg::package::Manager packages(fs, "/data", valueRegistry);
+    mg::context::Manager contexts(fs, "/data", palette, valueRegistry, unitPreferences);
+    mg::navigation::Manager navigation(contexts, packages, valueRegistry, editors);
     const auto editor = editors.create();
     const auto png = previewPng();
     REQUIRE(editors.loadPackage(editor, previewPackage(png)).ok);
@@ -295,13 +306,15 @@ TEST_CASE("editor face preview owns native resources for only one active renderi
 }
 
 TEST_CASE("editor preview failure cleans partial resources and retries failed revisions") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     PreviewGraphics first, second;
-    mg::editor::Manager editors;
-    mg::package::Manager packages(fs, "/data");
-    mg::context::Manager contexts(fs, "/data", palette);
-    mg::navigation::Manager navigation(contexts, packages, editors);
+    mg::editor::Manager editors(valueRegistry);
+    mg::package::Manager packages(fs, "/data", valueRegistry);
+    mg::context::Manager contexts(fs, "/data", palette, valueRegistry, unitPreferences);
+    mg::navigation::Manager navigation(contexts, packages, valueRegistry, editors);
     const auto png = previewPng();
     const auto editor = editors.create();
     REQUIRE(editors.loadPackage(editor, previewPackage(png)).ok);
@@ -337,13 +350,15 @@ TEST_CASE("editor preview failure cleans partial resources and retries failed re
 }
 
 TEST_CASE("recreated editor face IDs cannot let a stale preview release another backend's resources") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     PreviewGraphics first, second;
-    mg::editor::Manager editors;
-    mg::package::Manager packages(fs, "/data");
-    mg::context::Manager contexts(fs, "/data", palette);
-    mg::navigation::Manager navigation(contexts, packages, editors);
+    mg::editor::Manager editors(valueRegistry);
+    mg::package::Manager packages(fs, "/data", valueRegistry);
+    mg::context::Manager contexts(fs, "/data", palette, valueRegistry, unitPreferences);
+    mg::navigation::Manager navigation(contexts, packages, valueRegistry, editors);
     const auto editor = editors.create();
     const auto package = previewPackage(previewPng());
     REQUIRE(editors.loadPackage(editor, package).ok);
@@ -365,6 +380,8 @@ TEST_CASE("recreated editor face IDs cannot let a stale preview release another 
 }
 
 TEST_CASE("navigation releases candidate images and restores the previous face or empty fallback") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     struct Images : TextGraphicsContext {
         int calls = 0, live = 0, peak = 0, failAt = 0;
         bool failAll = false;
@@ -380,10 +397,10 @@ TEST_CASE("navigation releases candidate images and restores the previous face o
     REQUIRE(lodepng::encode(png, std::vector<unsigned char>(16,255), 2,2) == 0);
     REQUIRE(fs.writeBytes("/assets/images/p.png", png.data(), png.size()));
     mg::graphics::UserPalette palette;
-    mg::package::Manager packages(fs, "/data");
-    mg::context::Manager contexts(fs, "/data", palette);
-    mg::editor::Manager editors;
-    mg::navigation::Manager navigation(contexts, packages, editors);
+    mg::package::Manager packages(fs, "/data", valueRegistry);
+    mg::context::Manager contexts(fs, "/data", palette, valueRegistry, unitPreferences);
+    mg::editor::Manager editors(valueRegistry);
+    mg::navigation::Manager navigation(contexts, packages, valueRegistry, editors);
     const auto id = contexts.add(graphics);
     const std::string single = R"({"children":[{"type":"image","path":"p.png"}]})";
     const std::string two = R"({"children":[{"type":"image","path":"p.png"},{"type":"image","path":"p.png"}]})";
@@ -404,9 +421,10 @@ TEST_CASE("navigation releases candidate images and restores the previous face o
 }
 
 TEST_CASE("every persisted installation checkpoint reconstructs as absent or fully committed") {
+    mg::ValueRegistry valueRegistry;
     const std::string input = R"({"name":"Checkpoint","author":"A","description":"D","faces":[{"name":"One","face":{"children":[]}},{"name":"Two","face":{}}]})";
     MemoryFileSystem fs;
-    mg::package::Manager manager(fs, "/data");
+    mg::package::Manager manager(fs, "/data", valueRegistry);
     REQUIRE(manager.importPackage(input).ok);
     std::vector<MemoryFileSystem> images;
     fs.checkpoint = [&] {
@@ -418,7 +436,7 @@ TEST_CASE("every persisted installation checkpoint reconstructs as absent or ful
     REQUIRE(images.size() > 8);
     for (auto& image : images) {
         const bool published = image.exists("/data/packages/checkpoint-2/manifest.json");
-        mg::package::Manager restarted(image, "/data");
+        mg::package::Manager restarted(image, "/data", valueRegistry);
         REQUIRE(restarted.rebuildLibrary());
         REQUIRE(restarted.exportPackage("checkpoint").ok);
         CHECK(restarted.exportPackage("checkpoint-2").ok == published);
@@ -430,37 +448,40 @@ TEST_CASE("every persisted installation checkpoint reconstructs as absent or ful
 }
 
 TEST_CASE("duplicate children and direct property callbacks cannot bypass tree budgets") {
+    mg::ValueRegistry valueRegistry;
     mg::ResourcePolicy policy;
     policy.maxElements = 1;
     mg::gauge::GaugeFace face(policy);
     auto duplicate = mg::json::parse(R"({"children":[],"children":[{"type":"text"},{"type":"text"}]})");
-    CHECK_FALSE(face.load(duplicate.root()));
+    CHECK_FALSE(face.load(duplicate.root(), &valueRegistry));
     auto array = mg::json::parse(R"([{"type":"text"},{"type":"text"}])");
-    CHECK_FALSE(face.setProperty("children", array.root()));
+    CHECK_FALSE(face.setProperty("children", array.root(), &valueRegistry));
 }
 
 TEST_CASE("a late publication error cannot roll back an already visible manifest") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::package::Manager manager(fs, "/data");
+    mg::package::Manager manager(fs, "/data", valueRegistry);
     fs.failRenameAfterCommit = true;
     REQUIRE(manager.importPackage(R"({"name":"Late","author":"A","description":"","faces":[{"name":"F","face":{}}]})").ok);
     fs.failRenameAfterCommit = false;
-    mg::package::Manager restarted(fs, "/data");
+    mg::package::Manager restarted(fs, "/data", valueRegistry);
     REQUIRE(restarted.rebuildLibrary());
     CHECK(restarted.exportPackage("late").ok);
 }
 
 TEST_CASE("embedded tick boundary and portable override preserve reasonable faces") {
+    mg::ValueRegistry valueRegistry;
     const auto embedded = mg::ResourcePolicy::embedded();
     CHECK(embedded.maxTickWork == 2048);
     CHECK(mg::ResourcePolicy{}.maxTickWork == 65536);
     for (int work : {64,128,256,512,1024,2048,2049,4096}) {
         const auto definition = mg::json::parse(std::string(R"({"children":[{"type":"radial","value":"engineRPM","parts":[{"type":"scale","ticks":{"root":{"divisions":)") + std::to_string(work-1) + R"(}}}]}]})");
         mg::gauge::GaugeFace face(embedded);
-        CHECK(face.load(definition.root()) == (work <= 2048));
+        CHECK(face.load(definition.root(), &valueRegistry) == (work <= 2048));
         auto override = embedded;
         override.maxTickWork = 4096;
         mg::gauge::GaugeFace larger(override);
-        CHECK(larger.load(definition.root()));
+        CHECK(larger.load(definition.root(), &valueRegistry));
     }
 }

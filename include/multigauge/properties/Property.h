@@ -11,14 +11,15 @@
 namespace mg {
 
 class PropertyObject; // Forward declaration
+class ValueRegistry;
 
 /// @brief Describes a property exposed through the property system.
 struct Property {
     /// @brief Function used to decode and assign a property value.
-    using Setter = bool (*)(PropertyObject*, json::Reader);
+    using Setter = bool (*)(PropertyObject*, json::Reader, const ValueRegistry*);
 
     /// @brief Function used to encode a property value.
-    using Getter = bool (*)(const PropertyObject*, json::Writer&);
+    using Getter = bool (*)(const PropertyObject*, json::Writer&, const ValueRegistry*);
 
     /// @brief Function used to access a nested PropertyObject.
     using ChildGetter = const PropertyObject* (*)(const PropertyObject*);

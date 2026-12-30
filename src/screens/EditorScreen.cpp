@@ -41,7 +41,7 @@ void EditorScreen::releaseResources() noexcept {
 }
 
 void EditorScreen::update(context::Context& ctx, std::chrono::microseconds delta) {
-    if (prepare(ctx)) resolveFace()->update(delta);
+    if (prepare(ctx)) resolveFace()->update(delta, ctx.values());
 }
 
 void EditorScreen::draw(context::Context& ctx, graphics::Graphics& g) {

@@ -89,8 +89,8 @@ struct InspectorCollectionTraits<std::vector<Item>> {
 
     static bool normalize(std::vector<Item>&) { return true; }
 
-    static bool writeDefault(const std::vector<Item>&, json::Writer& writer) {
-        return encodeAny(writer, Item{});
+    static bool writeDefault(const std::vector<Item>&, json::Writer& writer, const ValueRegistry* values) {
+        return encodeAny(writer, Item{}, values);
     }
 };
 

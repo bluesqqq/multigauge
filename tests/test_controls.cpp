@@ -70,15 +70,17 @@ public:
 
 struct ControlFixture {
     MemoryFileSystem fs;
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::graphics::UserPalette palette;
-    mg::package::Manager packages{fs, "/multigauge"};
+    mg::package::Manager packages{fs, "/multigauge", valueRegistry};
 #if MG_BUILD_EDITOR
-    mg::editor::Manager editors;
-    mg::context::Manager contexts{fs, "/multigauge", palette};
-    mg::navigation::Manager navigation{contexts, packages, editors};
+    mg::editor::Manager editors{valueRegistry};
+    mg::context::Manager contexts{fs, "/multigauge", palette, valueRegistry, unitPreferences};
+    mg::navigation::Manager navigation{contexts, packages, valueRegistry, editors};
 #else
-    mg::context::Manager contexts{fs, "/multigauge", palette};
-    mg::navigation::Manager navigation{contexts, packages};
+    mg::context::Manager contexts{fs, "/multigauge", palette, valueRegistry, unitPreferences};
+    mg::navigation::Manager navigation{contexts, packages, valueRegistry};
 #endif
     mg::control::Manager controls{fs, "/multigauge", navigation};
 };

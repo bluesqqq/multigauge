@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <multigauge/Result.h>
-#include <multigauge/value/ValueHandle.h>
+#include <multigauge/value/ValueRegistry.h>
 #include <multigauge/sensor/Types.h>
 #include <multigauge/sensor/Registry.h>
 
@@ -27,7 +27,7 @@ struct ProviderConfig {
 class Manager {
 public:
     /// @brief Creates the sensor system, borrowing the filesystem for its lifetime.
-    explicit Manager(io::FileSystem& fs, std::string dataRoot);
+    explicit Manager(io::FileSystem& fs, std::string dataRoot, ValueRegistry& values);
     ~Manager();
 
     Manager(const Manager&) = delete;
@@ -96,7 +96,7 @@ public:
 
     //----------[ USER VALUES ]----------//
 
-    /// @brief Defines a user value in the global ValueRegistry.
+    /// @brief Defines a user value in the runtime-owned ValueRegistry.
     /// @param value Value definition to add.
     /// @return A successful result when the definition is valid and added.
     [[nodiscard]] Result defineUserValue(const UserValueConfig& value);
@@ -193,6 +193,7 @@ private:
     //----------[ STORED STATE ]----------//
     
     io::FileSystem& fs_;
+    ValueRegistry& values_;
     std::string dataRoot_;
     std::vector<std::unique_ptr<Provider>> ownedProviders_;
     Registry registry_;

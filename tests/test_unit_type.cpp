@@ -186,24 +186,25 @@ TEST_CASE("UnitType find resolves known global unit types and returns nullptr fo
 #include <multigauge/value/ValueView.h>
 #include <multigauge/text/EmbeddedText.h>
 TEST_CASE("Preferred unit defaults follow registry selections without replacing explicit units") {
-    const auto previous = mg::UnitPreferences::snapshot();
-    struct Restore { mg::UnitPreferences::Selection old; ~Restore() { (void)mg::UnitPreferences::apply(old); } } restore{previous};
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
+    const auto previous = unitPreferences.snapshot();
     auto selected = previous;
     const auto types = mg::UnitType::all(); REQUIRE(types.size() == selected.size());
     for (std::size_t i=0;i<types.size();++i) if (types[i]->name() == "temperature") selected[i] = 1;
     mg::text::EmbeddedText implicit("{engineCoolantTemp.0}"), explicitBase("{engineCoolantTemp=0.0}");
-    REQUIRE(mg::UnitPreferences::apply(selected));
-    auto invalid = selected; invalid[0] = 127; CHECK_FALSE(mg::UnitPreferences::apply(invalid)); CHECK(mg::UnitPreferences::snapshot() == selected);
-    mg::ValueView automatic("engineCoolantTemp"); CHECK(automatic.unit()->abbreviation == "F");
+    REQUIRE(unitPreferences.apply(selected));
+    auto invalid = selected; invalid[0] = 127; CHECK_FALSE(unitPreferences.apply(invalid)); CHECK(unitPreferences.snapshot() == selected);
+    mg::ValueView automatic(valueRegistry, "engineCoolantTemp"); CHECK(automatic.unit(valueRegistry, unitPreferences)->abbreviation == "F");
     mg::ValueView explicitUnit;
     const auto doc = mg::json::parse(R"({"id":"engineCoolantTemp","unitIndex":0})");
-    REQUIRE(mg::decodeAny(doc.root(), explicitUnit)); CHECK(explicitUnit.unit()->abbreviation == "C");
+    REQUIRE(mg::decodeAny(doc.root(), explicitUnit, &valueRegistry)); CHECK(explicitUnit.unit(valueRegistry, unitPreferences)->abbreviation == "C");
     const auto value = mg::ValueRegistry::handle(mg::BuiltInValue::engineCoolantTemp);
-    REQUIRE(mg::ValueRegistry::set(value, 100));
+    REQUIRE(valueRegistry.set(value, 100));
     std::array<char, 64> buffer{}; mg::text::TextBuffer output(buffer.data(),buffer.size());
-    REQUIRE(implicit.render(output)); CHECK(output.view() == "212F");
-    REQUIRE(explicitBase.render(output)); CHECK(output.view() == "100C");
-    selected = {}; REQUIRE(mg::UnitPreferences::apply(selected));
-    REQUIRE(implicit.render(output)); CHECK(output.view() == "100C");
-    (void)mg::ValueRegistry::invalidate(value);
+    REQUIRE(implicit.render(output, valueRegistry, unitPreferences)); CHECK(output.view() == "212F");
+    REQUIRE(explicitBase.render(output, valueRegistry, unitPreferences)); CHECK(output.view() == "100C");
+    selected = {}; REQUIRE(unitPreferences.apply(selected));
+    REQUIRE(implicit.render(output, valueRegistry, unitPreferences)); CHECK(output.view() == "100C");
+    (void)valueRegistry.invalidate(value);
 }

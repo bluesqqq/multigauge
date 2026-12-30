@@ -8,9 +8,10 @@ void TextElement::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bou
     if (!paint_.color) return;
     g.setTextPaint(paint_);
     const auto b = bounds.toInt();
-    if (text_.hasEmbeds()) {
+    const auto* frame = g.colorFrameToken().data();
+    if (frame && frame->registry() && text_.hasEmbeds(*frame->registry())) {
         ::mg::text::TextBuffer buffer(expanded_);
-        if (text_.render(buffer)) {
+        if (text_.render(buffer, *frame->registry(), frame->preferences())) {
             g.drawTextArea(expanded_, b, anchor_, useEllipses_, useHyphens_);
             return;
         }

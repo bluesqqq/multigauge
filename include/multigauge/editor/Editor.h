@@ -55,7 +55,7 @@ public:
     };
 
     /// @brief Constructs an empty editor.
-    Editor() = default;
+    explicit Editor(const ValueRegistry& values) : values_(&values) {}
 
     //----------[ LIFETIME ]----------//
 
@@ -309,6 +309,7 @@ private:
     bool commit(const std::string& name, const std::function<bool()>& mutation);
     void recordAssetChange(AssetChange::Kind kind, std::string name = {});
 
+    const ValueRegistry* values_;
     std::vector<FaceEntry> faces_;
     PackageInfo package_;
     std::vector<Asset> assets_;

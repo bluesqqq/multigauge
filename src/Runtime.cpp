@@ -14,10 +14,10 @@ Runtime::Runtime(
     io::Logger* logger
 ) : dataRoot_(config.dataRoot.empty() ? "/multigauge" : std::move(config.dataRoot)),
     resources_(config.resources),
-    sensors_(fs, dataRoot_),
+    sensors_(fs, dataRoot_, values_),
     settings_(fs, dataRoot_),
 #if MG_BUILD_EDITOR
-    editors_(logger),
+    editors_(values_, logger),
 #endif
     fs_(fs),
     recordingFileSystem_(config.recordingFileSystem ? *config.recordingFileSystem : fs),
@@ -38,7 +38,7 @@ bool Runtime::init() {
         return false;
     }
 
-    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, resources_, logger_);
+    packages_ = std::make_unique<package::Manager>(fs_, dataRoot_, values_, resources_, logger_);
     if (!packages_->rebuildLibrary()) {
         if (logger_) logger_->log(io::LogLevel::Error, TAG, "Failed to initialize package cache.");
         shutdown();
@@ -48,9 +48,9 @@ bool Runtime::init() {
     if (!settings_.load(userPalette_)) return false;
     if (!sensors_.load()) return false;
 
-    contexts_ = std::make_unique<context::Manager>(fs_, dataRoot_, userPalette_, logger_);
+    contexts_ = std::make_unique<context::Manager>(fs_, dataRoot_, userPalette_, values_, unitPreferences_, logger_);
     navigation_ = std::make_unique<navigation::Manager>(
-        *contexts_, *packages_
+        *contexts_, *packages_, values_
 #if MG_BUILD_EDITOR
         , editors_
 #endif

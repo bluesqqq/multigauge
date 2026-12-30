@@ -4,10 +4,15 @@
 
 namespace mg {
 namespace {
+struct LoadContext {
+    PropertyObject* object;
+    const ValueRegistry* values;
+};
 bool loadMember(void* context, std::string_view key, json::Reader value) {
-    auto* object = static_cast<PropertyObject*>(context);
+    auto& load = *static_cast<LoadContext*>(context);
+    auto* object = load.object;
     const Property* property = object->findProperty(key);
-    return !property || !property->set || property->set(object, value);
+    return !property || !property->set || property->set(object, value, load.values);
 }
 }
 
@@ -20,43 +25,44 @@ const Property* PropertyObject::findProperty(std::string_view key) const {
     return found;
 }
 
-bool PropertyObject::setProperty(std::string_view key, json::Reader value) {
+bool PropertyObject::setProperty(std::string_view key, json::Reader value, const ValueRegistry* values) {
     const Property* property = findProperty(key);
-    return property && property->set && property->set(this, value);
+    return property && property->set && property->set(this, value, values);
 }
 
-bool PropertyObject::getProperty(std::string_view key, json::Writer& writer) const {
+bool PropertyObject::getProperty(std::string_view key, json::Writer& writer, const ValueRegistry* values) const {
     const Property* property = findProperty(key);
-    return property && property->get && property->get(this, writer);
+    return property && property->get && property->get(this, writer, values);
 }
 
-bool PropertyObject::loadProperties(json::Reader object) {
-    return object.isObject() && object.forEachMember(&loadMember, this);
+bool PropertyObject::loadProperties(json::Reader object, const ValueRegistry* values) {
+    LoadContext load{this, values};
+    return object.isObject() && object.forEachMember(&loadMember, &load);
 }
 
-bool PropertyObject::saveProperties(json::Writer& writer) const {
-    return writer.writeObject([&](json::ObjectWriter& object) { return savePropertyMembers(object); });
+bool PropertyObject::saveProperties(json::Writer& writer, const ValueRegistry* values) const {
+    return writer.writeObject([&](json::ObjectWriter& object) { return savePropertyMembers(object, values); });
 }
 
-bool PropertyObject::savePropertyMembers(json::ObjectWriter& object) const {
+bool PropertyObject::savePropertyMembers(json::ObjectWriter& object, const ValueRegistry* values) const {
     if (const char* type = typeId(); type && !object.write(TYPE_KEY, type)) return false;
     bool success = true;
     propertyList().forEach(this, [&](const Property& property) {
         if (!success || !property.key || !property.get || findProperty(property.key) != &property) return;
-        success = object.writeValue(property.key, [&](json::Writer& value) { return property.get(this, value); });
+        success = object.writeValue(property.key, [&](json::Writer& value) { return property.get(this, value, values); });
     });
     return success;
 }
 
-bool PropertyObject::writePropertiesMeta(json::Writer& writer) const {
+bool PropertyObject::writePropertiesMeta(json::Writer& writer, const ValueRegistry* values) const {
 #if !MG_BUILD_EDITOR
     return writer.writeArray([](json::ArrayWriter&) { return true; });
 #else
-    return writer.writeArray([&](json::ArrayWriter& array) { return writePropertiesMeta(array); });
+    return writer.writeArray([&](json::ArrayWriter& array) { return writePropertiesMeta(array, values); });
 #endif
 }
 
-bool PropertyObject::writePropertiesMeta(json::ArrayWriter& writer) const {
+bool PropertyObject::writePropertiesMeta(json::ArrayWriter& writer, const ValueRegistry* values) const {
 #if !MG_BUILD_EDITOR
     (void)writer;
     return true;
@@ -64,13 +70,13 @@ bool PropertyObject::writePropertiesMeta(json::ArrayWriter& writer) const {
     bool success = true;
     propertyList().forEach(this, [&](const Property& property) {
         if (!success || !property.key || findProperty(property.key) != &property) return;
-        success = writePropertyMeta(writer.writer(), property);
+        success = writePropertyMeta(writer.writer(), property, values);
     });
     return success;
 #endif
 }
 
-bool PropertyObject::writePropertyMeta(json::Writer& writer, const Property& prop) const {
+bool PropertyObject::writePropertyMeta(json::Writer& writer, const Property& prop, const ValueRegistry* values) const {
 #if !MG_BUILD_EDITOR
     (void)prop;
     return writer.writeObject([](json::ObjectWriter&) { return true; });
@@ -90,27 +96,27 @@ bool PropertyObject::writePropertyMeta(json::Writer& writer, const Property& pro
             const PropertyObject* child = prop.getChild(this);
             if (!object.writeArray("properties", [&](json::ArrayWriter& properties) {
                 if (!child) return true;
-                return child->writePropertiesMeta(properties);
+                return child->writePropertiesMeta(properties, values);
             })) return false;
             return !child || !child->hasInspectorLayout() ||
                    object.writeValue("layout", [&](json::Writer& layout) {
                        return child->writeInspectorLayout(layout);
                    });
         }
-        if (!object.writeValue("value", [&](json::Writer& value) { return prop.get ? prop.get(this, value) : value.null(); })) return false;
+        if (!object.writeValue("value", [&](json::Writer& value) { return prop.get ? prop.get(this, value, values) : value.null(); })) return false;
         const CollectionMetadata* collectionMeta = prop.meta.collection;
         if (!collectionMeta || !collectionMeta->getItems) return true;
         return object.writeObject("collection", [&](json::ObjectWriter& collection) {
             return (!prop.meta.getTypes || collection.writeValue("types", prop.meta.getTypes)) &&
                    (!collectionMeta->getDefault || collection.writeValue("default", [&](json::Writer& value) {
-                       return collectionMeta->getDefault(this, value);
+                       return collectionMeta->getDefault(this, value, values);
                    })) &&
                    (!collectionMeta->mutate || collection.writeArray("operations", [](json::ArrayWriter& operations) {
                        return operations.write("append") && operations.write("remove") && operations.write("update") &&
                               operations.write("mutate");
                    })) &&
                    collection.writeValue("items", [&](json::Writer& items) {
-                       return collectionMeta->getItems(this, items);
+                       return collectionMeta->getItems(this, items, values);
                    });
         });
     });
@@ -122,10 +128,10 @@ bool PropertyObject::writeInspectorLayout(json::Writer&) const {
     return false;
 }
 
-bool PropertyObject::writeInspectorMeta(json::Writer& writer) const {
+bool PropertyObject::writeInspectorMeta(json::Writer& writer, const ValueRegistry* values) const {
     return writer.writeObject([&](json::ObjectWriter& object) {
         if (!object.writeValue("properties", [&](json::Writer& properties) {
-                return writePropertiesMeta(properties);
+                return writePropertiesMeta(properties, values);
             })) return false;
         return !hasInspectorLayout() || object.writeValue("layout", [&](json::Writer& layout) {
             return writeInspectorLayout(layout);

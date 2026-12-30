@@ -1,26 +1,14 @@
 #include <multigauge/value/ValueRegistry.h>
 
-#include <etl/string.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace mg {
 namespace {
-
-struct UserValue {
-    etl::string<ValueRegistry::MaxUserIdLength> id;
-    etl::string<ValueRegistry::MaxUserNameLength> name;
-    const UnitType* unit = nullptr;
-    Measurement minimum = 0.0F;
-    Measurement maximum = 0.0F;
-    Measurement measurement = std::numeric_limits<Measurement>::quiet_NaN();
-    std::uint16_t generation = 0;
-    bool occupied = false;
-};
 
 constexpr Measurement unavailable = std::numeric_limits<Measurement>::quiet_NaN();
 
@@ -45,38 +33,40 @@ const std::array<ValueDefinition, ValueRegistry::BuiltInCount> builtInDefinition
     {"engineFuelRate",            "Engine Fuel Rate",            &volumePerTime, 0.0F,  3212.75F},
 }};
 
-std::array<Measurement, ValueRegistry::BuiltInCount> builtInMeasurements = [] {
-    std::array<Measurement, ValueRegistry::BuiltInCount> values{};
-    for (std::size_t index = 0; index < values.size(); ++index) values[index] = builtInDefinitions[index].minimum;
-    return values;
-}();
-std::array<UserValue, ValueRegistry::MaxUserValues> userValues{};
-std::size_t userValueCount = 0;
-std::uint64_t definitionsRevision = 0;
-
 bool isBuiltIn(ValueHandle handle) noexcept {
     return handle.isBuiltIn() && handle.builtInId() < ValueRegistry::BuiltInCount;
 }
 
-UserValue* findUser(ValueHandle handle) noexcept {
+std::string_view stringView(const auto& value) noexcept {
+    return {value.data(), value.size()};
+}
+
+}
+
+ValueRegistry::ValueRegistry() noexcept {
+    for (std::size_t i = 0; i < builtInMeasurements.size(); ++i)
+        builtInMeasurements[i] = builtInDefinitions[i].minimum;
+}
+
+const ValueRegistry::UserValue* ValueRegistry::findUser(ValueHandle handle) const noexcept {
     if (!handle.isUser() || handle.userSlot() >= userValues.size()) {
         return nullptr;
     }
 
-    UserValue& value = userValues[handle.userSlot()];
+    const UserValue& value = userValues[handle.userSlot()];
     return value.occupied && value.generation == handle.userGeneration() ? &value : nullptr;
 }
 
-Measurement* measurement(ValueHandle handle) noexcept {
+const Measurement* ValueRegistry::measurement(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return &builtInMeasurements[handle.builtInId()];
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? &user->measurement : nullptr;
 }
 
-void clearUser(UserValue& value) noexcept {
+void ValueRegistry::clearUser(UserValue& value) noexcept {
     value.id.clear();
     value.name.clear();
     value.unit = nullptr;
@@ -86,13 +76,15 @@ void clearUser(UserValue& value) noexcept {
     value.generation = static_cast<std::uint16_t>((value.generation + 1U) & 0x07FFU);
 }
 
-std::string_view stringView(const auto& value) noexcept {
-    return {value.data(), value.size()};
+ValueRegistry::UserValue* ValueRegistry::findUser(ValueHandle handle) noexcept {
+    return const_cast<UserValue*>(std::as_const(*this).findUser(handle));
 }
 
+Measurement* ValueRegistry::measurement(ValueHandle handle) noexcept {
+    return const_cast<Measurement*>(std::as_const(*this).measurement(handle));
 }
 
-ValueHandle ValueRegistry::resolve(std::string_view valueId) noexcept {
+ValueHandle ValueRegistry::resolve(std::string_view valueId) const noexcept {
     if (valueId.empty()) {
         return ValueHandle::invalid();
     }
@@ -112,66 +104,66 @@ ValueHandle ValueRegistry::resolve(std::string_view valueId) noexcept {
     return ValueHandle::invalid();
 }
 
-bool ValueRegistry::exists(ValueHandle handle) noexcept {
+bool ValueRegistry::exists(ValueHandle handle) const noexcept {
     return isBuiltIn(handle) || findUser(handle) != nullptr;
 }
 
-std::string_view ValueRegistry::id(ValueHandle handle) noexcept {
+std::string_view ValueRegistry::id(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return builtInDefinitions[handle.builtInId()].id;
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? stringView(user->id) : std::string_view{};
 }
 
-std::string_view ValueRegistry::name(ValueHandle handle) noexcept {
+std::string_view ValueRegistry::name(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return builtInDefinitions[handle.builtInId()].name;
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? stringView(user->name) : std::string_view{};
 }
 
-const UnitType* ValueRegistry::unit(ValueHandle handle) noexcept {
+const UnitType* ValueRegistry::unit(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return builtInDefinitions[handle.builtInId()].unit;
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? user->unit : nullptr;
 }
 
-Measurement ValueRegistry::minimum(ValueHandle handle) noexcept {
+Measurement ValueRegistry::minimum(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return builtInDefinitions[handle.builtInId()].minimum;
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? user->minimum : 0.0F;
 }
 
-Measurement ValueRegistry::maximum(ValueHandle handle) noexcept {
+Measurement ValueRegistry::maximum(ValueHandle handle) const noexcept {
     if (isBuiltIn(handle)) {
         return builtInDefinitions[handle.builtInId()].maximum;
     }
 
-    UserValue* user = findUser(handle);
+    const UserValue* user = findUser(handle);
     return user ? user->maximum : 1.0F;
 }
 
-Measurement ValueRegistry::value(ValueHandle handle) noexcept {
-    Measurement* v = measurement(handle);
+Measurement ValueRegistry::value(ValueHandle handle) const noexcept {
+    const Measurement* v = measurement(handle);
     return v ? *v : unavailable;
 }
 
-Measurement ValueRegistry::value(BuiltInValue value) noexcept {
+Measurement ValueRegistry::value(BuiltInValue value) const noexcept {
     return ValueRegistry::value(handle(value));
 }
 
-bool ValueRegistry::available(ValueHandle handle) noexcept {
-    Measurement* v = measurement(handle);
+bool ValueRegistry::available(ValueHandle handle) const noexcept {
+    const Measurement* v = measurement(handle);
     return v && !std::isnan(*v);
 }
 
@@ -260,21 +252,21 @@ void ValueRegistry::clearUsers() noexcept {
     userValueCount = 0;
 }
 
-std::uint64_t ValueRegistry::definitionRevision() noexcept { return definitionsRevision; }
+std::uint64_t ValueRegistry::definitionRevision() const noexcept { return definitionsRevision; }
 
-std::size_t ValueRegistry::userCount() noexcept {
+std::size_t ValueRegistry::userCount() const noexcept {
     return userValueCount;
 }
 
-std::size_t ValueRegistry::size() noexcept {
+std::size_t ValueRegistry::size() const noexcept {
     return BuiltInCount + userValueCount;
 }
 
-bool ValueRegistry::full() noexcept {
+bool ValueRegistry::full() const noexcept {
     return userValueCount >= MaxUserValues;
 }
 
-ValueHandle ValueRegistry::userHandleAt(std::size_t slot) noexcept {
+ValueHandle ValueRegistry::userHandleAt(std::size_t slot) const noexcept {
     if (slot >= userValues.size() || !userValues[slot].occupied) {
         return ValueHandle::invalid();
     }

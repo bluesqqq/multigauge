@@ -108,13 +108,13 @@ public:
     /// tickWork is shared by all elements of the containing face.
     /// Releases expensive backend resources while keeping definition/state.
     virtual void releaseResources() noexcept {}
-    virtual bool configureResources(const ResourcePolicy&, std::size_t& tickWork) { (void)tickWork; return true; }
+    virtual bool configureResources(const ResourcePolicy&, std::size_t& tickWork, const ValueRegistry*) { (void)tickWork; return true; }
 
     //----------[ LIFECYCLE ]----------//
 
     /// @brief Advances transient element state.
     /// @param delta Elapsed time since the preceding update call.
-    virtual void update(std::chrono::microseconds delta) { (void)delta; }
+    virtual void update(std::chrono::microseconds delta, const ValueRegistry&) { (void)delta; }
 
     /// @brief Draws the element into the active graphics target.
     /// @param graphics Graphics command surface for the current frame.

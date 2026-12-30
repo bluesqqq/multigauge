@@ -173,8 +173,9 @@ target_include_directories(
 target_link_libraries(
   multigauge
 
-  PRIVATE
+  PUBLIC
     etl::etl
+  PRIVATE
     lodepng
     tjpgd
 )

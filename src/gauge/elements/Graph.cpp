@@ -52,8 +52,10 @@ void Graph::draw(::mg::graphics::Graphics& g, const ::mg::Rect<float>& bounds) c
     const auto b = bounds.toInt();
     if (seconds_ <= 0.0f || samplePx_ <= 0) return;
 
-    const float minimum = value_.minimumBase();
-    const float maximum = value_.maximumBase();
+    const auto* frame = g.colorFrameToken().data();
+    if (!frame || !frame->registry()) return;
+    const float minimum = value_.minimumBase(*frame->registry());
+    const float maximum = value_.maximumBase(*frame->registry());
     const auto currentTime = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_).count()
     );
@@ -133,7 +135,7 @@ void Graph::compactHistory() noexcept {
     memorySize_ = kept;
 }
 
-void Graph::update(std::chrono::microseconds delta) {
+void Graph::update(std::chrono::microseconds delta, const ValueRegistry& values) {
     elapsed_ += delta;
     const auto currentTime = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_).count()
@@ -141,7 +143,7 @@ void Graph::update(std::chrono::microseconds delta) {
     if (memorySize_ >= 2 && sampleAt(0).time == currentTime && sampleAt(1).time == currentTime) {
         auto newest = memoryBegin_ + memorySize_ - 1;
         if (newest >= valueMemory_.size()) newest -= valueMemory_.size();
-        valueMemory_[newest].value = value_.valueBase();
+        valueMemory_[newest].value = value_.valueBase(values);
         return;
     }
     if (memorySize_ == valueMemory_.size()) {
@@ -162,7 +164,7 @@ void Graph::update(std::chrono::microseconds delta) {
     }
     auto next = memoryBegin_ + memorySize_;
     if (next >= valueMemory_.size()) next -= valueMemory_.size();
-    valueMemory_[next] = {value_.valueBase(), currentTime};
+    valueMemory_[next] = {value_.valueBase(values), currentTime};
     ++memorySize_;
 
     // Keep the first expired sample for interpolation at the window boundary,

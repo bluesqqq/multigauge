@@ -19,12 +19,14 @@ class Context {
 public:
     //----------[ CTOR + DTOR ]----------//
 
-    /// The graphics backend, filesystem, palette and optional logger must outlive this context.
+    /// The graphics backend, filesystem, values, preferences, palette and optional logger must outlive this context.
     Context(
         graphics::GraphicsContext& graphicsContext,
         io::FileSystem& fs,
         std::string dataRoot,
         const graphics::UserPalette& userPalette,
+        const ValueRegistry& values,
+        const UnitPreferences& preferences,
         io::Logger* logger = nullptr
     );
 
@@ -71,6 +73,8 @@ public:
 
     //----------[ LIFECYCLE ]----------//
 
+    const ValueRegistry& values() const noexcept { return values_; }
+
     void frame(std::chrono::microseconds delta, std::chrono::microseconds elapsed);
 
 private:
@@ -81,6 +85,8 @@ private:
     graphics::rgba backgroundColor_ = graphics::rgba(0, 0, 0, 255);
     graphics::ColorFrame colorFrame_;
     const graphics::UserPalette* userPalette_;
+    const ValueRegistry& values_;
+    const UnitPreferences& preferences_;
 
 };
 

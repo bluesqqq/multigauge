@@ -29,6 +29,8 @@ public:
         io::FileSystem& fs,
         std::string dataRoot,
         const graphics::UserPalette& palette,
+        const ValueRegistry& values,
+        const UnitPreferences& preferences,
         io::Logger* logger = nullptr
     );
     ~Manager();
@@ -80,6 +82,8 @@ private:
     io::FileSystem& fs_;
     std::string root_;
     const graphics::UserPalette& palette_;
+    const ValueRegistry& values_;
+    const UnitPreferences& preferences_;
     io::Logger* logger_;
     HandlePool<std::unique_ptr<Context>, ContextId> contexts_;
 };

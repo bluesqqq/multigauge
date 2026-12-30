@@ -23,6 +23,7 @@
 #include <multigauge/package/Manager.h>
 #include <multigauge/runtime/RecordingManager.h>
 #include <multigauge/sensor/Manager.h>
+#include <multigauge/value/UnitPreferences.h>
 #include <multigauge/settings/Manager.h>
 
 namespace mg {
@@ -98,6 +99,14 @@ public:
     [[nodiscard]] const editor::Manager& editors() const;
 #endif
 
+    //----------[ VALUES AND DISPLAY DEFAULTS ]----------//
+
+    /// Single-owner measurement access. Persisted user definitions belong to sensors().
+    [[nodiscard]] ValueRegistry& values() noexcept { return values_; }
+    [[nodiscard]] const ValueRegistry& values() const noexcept { return values_; }
+    [[nodiscard]] UnitPreferences& unitPreferences() noexcept { return unitPreferences_; }
+    [[nodiscard]] const UnitPreferences& unitPreferences() const noexcept { return unitPreferences_; }
+
     //----------[ USER COLORS ]----------//
 
     [[nodiscard]] bool setUserColor(std::size_t slot, graphics::rgba color);
@@ -107,6 +116,8 @@ private:
     std::string dataRoot_;
     ResourcePolicy resources_;
 
+    ValueRegistry values_;
+    UnitPreferences unitPreferences_;
     std::unique_ptr<package::Manager> packages_;
     sensor::Manager sensors_;
     settings::Manager settings_;

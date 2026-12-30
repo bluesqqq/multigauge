@@ -30,13 +30,13 @@ CODEC_BEGIN(std::string)
 CODEC_END()
 
 CODEC_BEGIN_TPARAMS(typename T, std::optional<T>)
-    DECODE() { if (v.isNull()) { out.reset(); return true; } T decoded{}; if (!decodeAny(v, decoded)) return false; out = std::move(decoded); return true; }
-    ENCODE() { return v ? encodeAny(out, *v) : out.null(); }
+    DECODE() { if (v.isNull()) { out.reset(); return true; } T decoded{}; if (!decodeAny(v, decoded, values)) return false; out = std::move(decoded); return true; }
+    ENCODE() { return v ? encodeAny(out, *v, values) : out.null(); }
 CODEC_END()
 
 CODEC_BEGIN_TPARAMS(typename T, std::vector<T>)
-    DECODE() { if (!v.isArray()) return false; CodecType decoded; decoded.reserve(v.size()); for (std::size_t i = 0; i < v.size(); ++i) { T element{}; if (!decodeAny(v.element(i), element)) return false; decoded.push_back(std::move(element)); } out = std::move(decoded); return true; }
-    ENCODE() { return out.writeArray([&](json::ArrayWriter&) { for (const auto& element : v) { if (!encodeAny(out, element)) return false; } return true; }); }
+    DECODE() { if (!v.isArray()) return false; CodecType decoded; decoded.reserve(v.size()); for (std::size_t i = 0; i < v.size(); ++i) { T element{}; if (!decodeAny(v.element(i), element, values)) return false; decoded.push_back(std::move(element)); } out = std::move(decoded); return true; }
+    ENCODE() { return out.writeArray([&](json::ArrayWriter&) { for (const auto& element : v) { if (!encodeAny(out, element, values)) return false; } return true; }); }
 CODEC_END()
 
 } // namespace mg
