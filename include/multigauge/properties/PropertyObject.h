@@ -61,39 +61,39 @@ class PropertyObject {
 
         /// Sets a single property from a JSON value.
         /// @return `true` if the property exists and accepts the value, otherwise `false`.
-        bool setProperty(std::string_view key, json::Reader value);
+        bool setProperty(std::string_view key, json::Reader value, const ValueRegistry* values = nullptr);
 
         /// Serializes a single property to JSON.
         /// @return `true` if the property exists and is successfully serialized, otherwise `false`.
-        bool getProperty(std::string_view key, json::Writer& writer) const;
+        bool getProperty(std::string_view key, json::Writer& writer, const ValueRegistry* values = nullptr) const;
 
         /// Loads all matching properties from a JSON object.
-        bool loadProperties(json::Reader object);
+        bool loadProperties(json::Reader object, const ValueRegistry* values = nullptr);
 
         /// Serializes all exposed properties into a JSON object.
-        bool saveProperties(json::Writer& writer) const;
+        bool saveProperties(json::Writer& writer, const ValueRegistry* values = nullptr) const;
 
         /// Serializes the type identifier and all exposed properties into an
         /// already-open JSON object. This composes property objects with
         /// container-owned fields such as a gauge face's child hierarchy.
-        bool savePropertyMembers(json::ObjectWriter& object) const;
+        bool savePropertyMembers(json::ObjectWriter& object, const ValueRegistry* values = nullptr) const;
 
         /// Builds editor metadata for every visible property on this object.
         /// @see docs/schemas/rules.schema.json for emitted rule data.
-        bool writePropertiesMeta(json::Writer& writer) const;
+        bool writePropertiesMeta(json::Writer& writer, const ValueRegistry* values = nullptr) const;
 
         /// Appends editor metadata for every visible property to an open array.
         /// @param writer Destination array already opened by the caller.
-        bool writePropertiesMeta(json::ArrayWriter& writer) const;
+        bool writePropertiesMeta(json::ArrayWriter& writer, const ValueRegistry* values = nullptr) const;
 
         /// Builds editor metadata for a single property.
         /// @param prop The property to describe.
-        bool writePropertyMeta(json::Writer& writer, const Property& prop) const;
+        bool writePropertyMeta(json::Writer& writer, const Property& prop, const ValueRegistry* values = nullptr) const;
 
 #if MG_BUILD_EDITOR
         /// Builds the editor inspector document for this object. Property data
         /// supplies values and constraints; an optional layout supplies all UI presentation.
-        bool writeInspectorMeta(json::Writer& writer) const;
+        bool writeInspectorMeta(json::Writer& writer, const ValueRegistry* values = nullptr) const;
 #endif
 
         /// Resolves a dotted property path to its owning object and final property.

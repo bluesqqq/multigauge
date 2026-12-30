@@ -19,17 +19,17 @@ constexpr ::mg::PropertyObject::PropertyList::ParentGetter parentPropertyListGet
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr>
-bool setMember(::mg::PropertyObject* obj, json::Reader value) {
+bool setMember(::mg::PropertyObject* obj, json::Reader value, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
     using T = MemberType<MemberPtr>;
 
     C* self = static_cast<C*>(obj);
 
     if constexpr (::mg::PropertyObjectValue<T>) {
-        if (!decodeAny<T>(value, self->*MemberPtr)) return false;
+        if (!decodeAny<T>(value, self->*MemberPtr, values)) return false;
     } else {
         T decoded{};
-        if (!decodeAny<T>(value, decoded)) return false;
+        if (!decodeAny<T>(value, decoded, values)) return false;
         self->*MemberPtr = std::move(decoded);
     }
 
@@ -38,19 +38,19 @@ bool setMember(::mg::PropertyObject* obj, json::Reader value) {
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr>
-bool getMember(const ::mg::PropertyObject* obj, json::Writer& writer) {
+bool getMember(const ::mg::PropertyObject* obj, json::Writer& writer, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
-    return encodeAny(writer, static_cast<const C*>(obj)->*MemberPtr);
+    return encodeAny(writer, static_cast<const C*>(obj)->*MemberPtr, values);
 }
 
 #if MG_BUILD_EDITOR
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr>
-bool validateMember(const ::mg::PropertyObject*, json::Reader value) {
+bool validateMember(const ::mg::PropertyObject*, json::Reader value, const ValueRegistry* values) {
     using T = MemberType<MemberPtr>;
 
     T decoded{};
-    return decodeAny<T>(value, decoded);
+    return decodeAny<T>(value, decoded, values);
 }
 #endif
 
@@ -66,7 +66,7 @@ const ::mg::PropertyObject* getChildObject(const ::mg::PropertyObject* obj) {
 }
 
 #if MG_BUILD_EDITOR
-inline bool applyCollectionItemUpdates(::mg::PropertyObject& object, json::Reader updates) {
+inline bool applyCollectionItemUpdates(::mg::PropertyObject& object, json::Reader updates, const ValueRegistry* values) {
     if (!updates.isArray() || updates.size() == 0) return false;
 
     struct ResolvedUpdate {
@@ -91,18 +91,18 @@ inline bool applyCollectionItemUpdates(::mg::PropertyObject& object, json::Reade
         const ::mg::Property* property = nullptr;
         if (!update.isObject() || !update.member("path").read(path) || path.empty() || !value.valid() ||
             !object.resolvePath(std::string(path), owner, property) || !owner || !property ||
-            !property->meta.validate || !property->meta.validate(owner, value)) return false;
+            !property->meta.validate || !property->meta.validate(owner, value, values)) return false;
         for (const ResolvedUpdate& previous : resolved)
             if (overlaps(path, previous.path)) return false;
         resolved.push_back({owner, property, value, std::string(path)});
     }
 
     for (const ResolvedUpdate& update : resolved)
-        if (!update.owner->setProperty(update.property->key, update.value)) return false;
+        if (!update.owner->setProperty(update.property->key, update.value, values)) return false;
     return true;
 }
 
-inline bool mutateCollectionItem(::mg::PropertyObject& object, json::Reader operation) {
+inline bool mutateCollectionItem(::mg::PropertyObject& object, json::Reader operation, const ValueRegistry* values) {
     if (!operation.isObject()) return false;
     std::string_view path;
     const json::Reader nested = operation.member("operation");
@@ -111,7 +111,7 @@ inline bool mutateCollectionItem(::mg::PropertyObject& object, json::Reader oper
     return operation.member("path").read(path) && !path.empty() && nested.valid() &&
            object.resolvePath(std::string(path), owner, property) && owner && property &&
            property->meta.collection && property->meta.collection->mutate &&
-           property->meta.collection->mutate(owner, nested);
+           property->meta.collection->mutate(owner, nested, values);
 }
 
 template <typename Item>
@@ -122,7 +122,7 @@ template <typename Item>
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr> && InspectorCollectionTraits<MemberType<MemberPtr>>::supported
-bool writeCollectionItem(const ::mg::PropertyObject* obj, std::size_t index, json::Writer& writer) {
+bool writeCollectionItem(const ::mg::PropertyObject* obj, std::size_t index, json::Writer& writer, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
     const C* self = static_cast<const C*>(obj);
     const auto& collection = self->*MemberPtr;
@@ -137,45 +137,45 @@ bool writeCollectionItem(const ::mg::PropertyObject* obj, std::size_t index, jso
         if constexpr (requires { item->typeId(); })
             if (!entry.write("type", object->typeId() ? object->typeId() : "")) return false;
         return entry.writeValue("inspector", [&](json::Writer& inspector) {
-            return object->writeInspectorMeta(inspector);
+            return object->writeInspectorMeta(inspector, values);
         });
     });
 }
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr> && InspectorCollectionTraits<MemberType<MemberPtr>>::supported
-bool writeCollectionItems(const ::mg::PropertyObject* obj, json::Writer& writer) {
+bool writeCollectionItems(const ::mg::PropertyObject* obj, json::Writer& writer, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
     const C* self = static_cast<const C*>(obj);
 
     return writer.writeArray([&](json::ArrayWriter& items) {
         for (std::size_t index = 0; index < (self->*MemberPtr).size(); ++index)
-            if (!writeCollectionItem<MemberPtr>(obj, index, items.writer())) return false;
+            if (!writeCollectionItem<MemberPtr>(obj, index, items.writer(), values)) return false;
         return true;
     });
 }
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr> && InspectorCollectionTraits<MemberType<MemberPtr>>::supported &&
-             requires (const MemberType<MemberPtr>& collection, json::Writer& writer) {
-                 { InspectorCollectionTraits<MemberType<MemberPtr>>::writeDefault(collection, writer) } -> std::same_as<bool>;
+             requires (const MemberType<MemberPtr>& collection, json::Writer& writer, const ValueRegistry* values) {
+                 { InspectorCollectionTraits<MemberType<MemberPtr>>::writeDefault(collection, writer, values) } -> std::same_as<bool>;
              }
-bool writeCollectionDefault(const ::mg::PropertyObject* obj, json::Writer& writer) {
+bool writeCollectionDefault(const ::mg::PropertyObject* obj, json::Writer& writer, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
     return InspectorCollectionTraits<MemberType<MemberPtr>>::writeDefault(
-        static_cast<const C*>(obj)->*MemberPtr, writer);
+        static_cast<const C*>(obj)->*MemberPtr, writer, values);
 }
 
 template <typename T>
-bool cloneCollection(const T& source, T& destination) {
+bool cloneCollection(const T& source, T& destination, const ValueRegistry* values) {
     json::Document document = json::array();
     json::Writer writer = document.writer();
-    return encodeAny(writer, source) && decodeAny(document.root(), destination);
+    return encodeAny(writer, source, values) && decodeAny(document.root(), destination, values);
 }
 
 template <auto MemberPtr>
     requires PropertyMember<MemberPtr> && InspectorCollectionTraits<MemberType<MemberPtr>>::supported
-bool mutateCollection(::mg::PropertyObject* obj, json::Reader operation) {
+bool mutateCollection(::mg::PropertyObject* obj, json::Reader operation, const ValueRegistry* values) {
     using C = MemberClass<MemberPtr>;
     using T = MemberType<MemberPtr>;
     using Traits = InspectorCollectionTraits<T>;
@@ -184,11 +184,11 @@ bool mutateCollection(::mg::PropertyObject* obj, json::Reader operation) {
     if (!operation.isObject() || !operation.member("action").read(action)) return false;
     C* self = static_cast<C*>(obj);
     T next;
-    if (!cloneCollection(self->*MemberPtr, next)) return false;
+    if (!cloneCollection(self->*MemberPtr, next, values)) return false;
 
     if (action == "append") {
         typename T::value_type item;
-        if (!decodeAny(operation.member("value"), item)) return false;
+        if (!decodeAny(operation.member("value"), item, values)) return false;
         next.push_back(std::move(item));
     } else {
         std::uint64_t rawIndex = 0;
@@ -198,10 +198,10 @@ bool mutateCollection(::mg::PropertyObject* obj, json::Reader operation) {
             next.erase(next.begin() + static_cast<std::ptrdiff_t>(index));
         } else if (action == "update") {
             ::mg::PropertyObject* item = collectionItemObject(next[index]);
-            if (!item || !applyCollectionItemUpdates(*item, operation.member("updates"))) return false;
+            if (!item || !applyCollectionItemUpdates(*item, operation.member("updates"), values)) return false;
         } else if (action == "mutate") {
             ::mg::PropertyObject* item = collectionItemObject(next[index]);
-            if (!item || !mutateCollectionItem(*item, operation)) return false;
+            if (!item || !mutateCollectionItem(*item, operation, values)) return false;
         } else {
             return false;
         }
@@ -220,8 +220,8 @@ const ::mg::CollectionMetadata& collectionMetadata() {
         result.getItems = &writeCollectionItems<MemberPtr>;
         result.getItem = &writeCollectionItem<MemberPtr>;
         result.mutate = &mutateCollection<MemberPtr>;
-        if constexpr (requires(const MemberType<MemberPtr>& collection, json::Writer& writer) {
-            { InspectorCollectionTraits<MemberType<MemberPtr>>::writeDefault(collection, writer) } -> std::same_as<bool>;
+        if constexpr (requires(const MemberType<MemberPtr>& collection, json::Writer& writer, const ValueRegistry* values) {
+            { InspectorCollectionTraits<MemberType<MemberPtr>>::writeDefault(collection, writer, values) } -> std::same_as<bool>;
         }) result.getDefault = &writeCollectionDefault<MemberPtr>;
         return result;
     }();

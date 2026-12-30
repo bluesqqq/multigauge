@@ -17,7 +17,7 @@ class Graph final : public Element {
 public:
     /// @brief Creates a graph element.
     Graph() : Element(staticTypeId()) {}
-    bool configureResources(const ResourcePolicy& policy, std::size_t&) override {
+    bool configureResources(const ResourcePolicy& policy, std::size_t&, const ValueRegistry*) override {
         maxSamples_ = policy.maxGraphSamples;
         return maxSamples_ >= 4 && std::isfinite(seconds_) && seconds_ > 0 &&
             double(seconds_) <= double(std::numeric_limits<std::int64_t>::max()) / 1000000.0;
@@ -29,7 +29,7 @@ public:
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
 
     /// @brief Advances the graph state.
-    void update(std::chrono::microseconds) override;
+    void update(std::chrono::microseconds, const ValueRegistry& values) override;
 
 private:
     float seconds_ = 1.0f;

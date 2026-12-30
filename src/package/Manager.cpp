@@ -241,8 +241,8 @@ std::string uniqueSlug(const std::string& name, std::vector<std::string>& usedId
 
 } // namespace
 
-Manager::Manager(io::FileSystem& fs, std::string dataRoot, ResourcePolicy policy, io::Logger* logger)
-    : policy_(policy), fs(fs), dataRoot(std::move(dataRoot)), logger_(logger) {}
+Manager::Manager(io::FileSystem& fs, std::string dataRoot, const ValueRegistry& values, ResourcePolicy policy, io::Logger* logger)
+    : policy_(policy), values_(values), fs(fs), dataRoot(std::move(dataRoot)), logger_(logger) {}
 
 std::vector<Manager::PackageRecord> Manager::readInstalledPackages(const std::vector<std::string>& packageIds) const {
     std::vector<PackageRecord> installedPackages;
@@ -638,7 +638,7 @@ Result Manager::importPackage(json::Reader input) {
         if (json::encode(faceDocValue, faceJson, policy_.maxDocumentBytes, policy_.maxJsonDepth) != json::EncodeStatus::Ok)
             return Error("Invalid face payload");
         gauge::GaugeFace candidate(policy_);
-        if (!candidate.load(faceDocValue)) return Error(candidate.loadError());
+        if (!candidate.load(faceDocValue, &values_)) return Error(candidate.loadError());
         faceSummaries.push_back(FaceSummary{faceId, faceName});
         if (logger_) logger_->log(io::LogLevel::Info, TAG,
                  "importPackage: face %u id=%s",

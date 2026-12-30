@@ -12,6 +12,7 @@ This repository is the portable multigauge core library.
 - Dynamic allocation is supported and common; there is no repository rule banning it. Still avoid unnecessary allocation/copying in per-frame `update`/`draw`, image decode, and other hot paths.
 - Face construction, destruction, layout and scroll updates follow the process-wide serialized Clay contract in [GaugeFace.h](include/multigauge/gauge/GaugeFace.h). Keep current-context selection scoped inside GaugeFace.cpp.
 - The context manager owns address-stable, nonmovable render contexts, one per initialized graphics backend. Host backends and other borrowed dependencies outlive their context registrations.
+- `Runtime::values()` and `Runtime::unitPreferences()` own measurements, definitions and display defaults for that runtime. Keep registry accesses on the runtime owner and use `sensors()` to modify persisted user definitions. Compact value handles are local to their registry. Pass the registry explicitly to value-dependent property codecs and rendering, with a null codec context reserved for operations that need no value lookup.
 - Screen preparation is fallible, and activation, suspension and deactivation follow the nonthrowing callback contract in [Screen.h](include/multigauge/screens/Screen.h). One active preview per editor face is permitted. Context teardown releases native resources before the graphics backend is destroyed.
 - Core and its CMake consumers compile without compiler RTTI (`-fno-rtti` or MSVC `/GR-`). Do not use `dynamic_cast` or `typeid`. Use virtual capabilities or the existing explicit serialization identifiers; virtual methods and exceptions remain supported. Core CMake does not override exception mode.
 - `MULTIGAUGE_BUILD_EDITOR=OFF` excludes editor implementation and editor screens, and also disables editor-facing property metadata. Keep a no-editor build free of editor dependencies; port builds that do not expose editing should use the equivalent `MG_BUILD_EDITOR=0` define.
@@ -54,7 +55,7 @@ Tests live in `tests/` and are registered through CTest. Add focused doctest cas
 - Do not commit third-party source trees into this repository.
 - Keep dependency versions pinned and update them intentionally when changing the fetch URLs or tags.
 
-Display defaults use `UnitPreferences` outside the immutable `UnitType` tables.
+Display defaults use runtime-owned `UnitPreferences` outside the immutable `UnitType` tables.
 Hosts own persistence and publish defaults between frames. Explicit ValueView
 unit indices and EmbeddedText `=unitIndex` overrides retain their semantics;
 unit registry order is not a serialized identifier. See `docs/storage.md`.

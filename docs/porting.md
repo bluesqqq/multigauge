@@ -35,6 +35,35 @@ Construct and initialize `mg::Runtime`, register a render surface with `runtime.
 and call `Runtime::frame()` from the host frame loop. Keep the registered graphics
 context dimensions current when its render surface changes size.
 
+The runtime owner reads and writes measurements through `runtime.values()` and
+configures display defaults through `runtime.unitPreferences()`. Queries and
+mutations run sequentially on that owner, including during rendering and
+serialization. Ports publish owned copies to other tasks. Use
+`runtime.sensors().defineUserValue()` and `removeUserValue()` for persisted user
+definitions so bindings and the sensor configuration remain consistent. The
+standalone `ValueRegistry` exposes fixed-capacity definition operations for
+applications that own their own definition lifecycle. Built-in definitions and
+unit-type descriptors are immutable and shared.
+
+`ValueRef` contains only a compact handle. Resolve strings, query or encode
+references using the originating registry. A `ValueView` also receives the
+display preferences for converted values. Standalone property serialization
+accepts a `const ValueRegistry*` in `decodeAny`, `encodeAny`, and property
+get/set/load/save and inspector operations. Pass `&runtime.values()` when a
+document uses registered values. A null codec context can handle null value
+references and pure properties, but cannot resolve a non-null ID. Custom
+element updates receive the owning registry. Draw value-dependent elements
+within a graphics frame refreshed with that registry, its preferences and
+palette. ColorFrame snapshots measurements and preferences and borrows the
+registry metadata and palette for the frame.
+
+Multiple runtimes can operate on the same owner thread, subject to the shared
+serialized Clay contract. Use independent filesystems or distinct data roots
+for independent installed package, sensor and settings storage. Serialized
+value IDs and unit overrides retain their existing formats. Editor raw preview
+assets still use the shared `/assets/images` filesystem namespace, so use
+independent filesystems for independent preview asset storage.
+
 Keep the graphics backend alive until its render context is removed or the
 runtime is shut down. Core screen callbacks execute sequentially on the context
 owner. Custom screens acquire resources in `Screen::prepare()`, which can fail,

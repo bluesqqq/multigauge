@@ -21,7 +21,7 @@ concept PropertyObjectValue =
 /// @return true if decoding succeeds; otherwise false.
 template <typename Base, typename Owned>
     requires std::derived_from<Base, PropertyObject>
-inline bool decodePolymorphicOwned(json::Reader value, Owned& out) {
+inline bool decodePolymorphicOwned(json::Reader value, Owned& out, const ValueRegistry* values = nullptr) {
     if (value.isNull()) {
         out = nullptr;
         return true;
@@ -33,7 +33,7 @@ inline bool decodePolymorphicOwned(json::Reader value, Owned& out) {
     (void)value.member("type").read(typeView);
 
     Owned decoded = Base::registry().create(typeView);
-    if (!decoded || !decoded->loadProperties(value)) return false;
+    if (!decoded || !decoded->loadProperties(value, values)) return false;
 
     out = std::move(decoded);
     return true;
@@ -45,8 +45,8 @@ inline bool decodePolymorphicOwned(json::Reader value, Owned& out) {
 /// @param value Object to encode, or an empty owner to encode as JSON null.
 /// @return true if encoding succeeds; otherwise false.
 template <typename Owned>
-inline bool encodePolymorphicOwned(json::Writer& writer, const Owned& value) {
-    return value ? value->saveProperties(writer) : writer.null();
+inline bool encodePolymorphicOwned(json::Writer& writer, const Owned& value, const ValueRegistry* values = nullptr) {
+    return value ? value->saveProperties(writer, values) : writer.null();
 }
 
 /// @brief Decodes a value using its Codec or PropertyObject serialization.
@@ -55,17 +55,17 @@ inline bool encodePolymorphicOwned(json::Writer& writer, const Owned& value) {
 /// @param out Destination receiving the decoded value.
 /// @return true if decoding succeeds; otherwise false.
 template <typename T>
-inline bool decodeAny(json::Reader value, T& out) {
+inline bool decodeAny(json::Reader value, T& out, const ValueRegistry* values) {
     static_assert(
         CodecFor<T> || PropertyObjectValue<T>,
         "Type must have a valid Codec<T> or be a publicly derived PropertyObject."
     );
 
     if constexpr (CodecFor<T>) {
-        if (Codec<T>::decode(value, out)) return true;
+        if (Codec<T>::decode(value, out, values)) return true;
     }
 
-    if constexpr (PropertyObjectValue<T>) return value.isObject() && out.loadProperties(value);
+    if constexpr (PropertyObjectValue<T>) return value.isObject() && out.loadProperties(value, values);
 
     return false;
 }
@@ -76,17 +76,17 @@ inline bool decodeAny(json::Reader value, T& out) {
 /// @param value Value to encode.
 /// @return true if encoding succeeds; otherwise false.
 template <typename T>
-inline bool encodeAny(json::Writer& writer, const T& value) {
+inline bool encodeAny(json::Writer& writer, const T& value, const ValueRegistry* values) {
     static_assert(
         CodecFor<T> || PropertyObjectValue<T>,
         "Type must have a valid Codec<T> or be a publicly derived PropertyObject."
     );
 
     if constexpr (CodecFor<T>) {
-        if (Codec<T>::encode(writer, value)) return true;
+        if (Codec<T>::encode(writer, value, values)) return true;
     }
 
-    if constexpr (PropertyObjectValue<T>) return value.saveProperties(writer);
+    if constexpr (PropertyObjectValue<T>) return value.saveProperties(writer, values);
 
     return false;
 }

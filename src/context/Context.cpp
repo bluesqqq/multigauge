@@ -11,11 +11,13 @@ Context::Context(
     io::FileSystem& fs,
     std::string dataRoot,
     const graphics::UserPalette& userPalette,
+    const ValueRegistry& values,
+    const UnitPreferences& preferences,
     io::Logger* logger
 ) : graphicsContext_(&graphicsContext),
     graphics_(graphicsContext),
     assets_(fs, std::move(dataRoot), logger),
-    userPalette_(&userPalette) {}
+    userPalette_(&userPalette), values_(values), preferences_(preferences) {}
 
 Context::~Context() { clearScreen(); }
 
@@ -76,11 +78,11 @@ void Context::frame(std::chrono::microseconds delta, std::chrono::microseconds e
 
     if (screen_) {
         screen_->update(*this, delta);
-        colorFrame_.refresh(elapsed, *userPalette_);
+        colorFrame_.refresh(elapsed, *userPalette_, values_, preferences_);
         graphics_.beginFrame(colorFrame_);
         screen_->draw(*this, graphics_);
     } else {
-        colorFrame_.refresh(elapsed, *userPalette_);
+        colorFrame_.refresh(elapsed, *userPalette_, values_, preferences_);
         graphics_.beginFrame(colorFrame_);
         graphics_.fillAll(backgroundColor_);
     }

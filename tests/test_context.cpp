@@ -92,12 +92,14 @@ private:
 }
 
 TEST_CASE("screen replacement suspends resources and activates each successful candidate once") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::test::MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     TextGraphicsContext graphics;
     ScreenTrace trace;
     {
-        mg::context::Context context(graphics, fs, "/data", palette);
+        mg::context::Context context(graphics, fs, "/data", palette, valueRegistry, unitPreferences);
         REQUIRE(context.setScreen(std::make_unique<TrackedScreen>(trace, 'A')));
         CHECK_FALSE(context.setScreen(nullptr));
         CHECK(trace.view() == "APAS");
@@ -111,6 +113,8 @@ TEST_CASE("screen replacement suspends resources and activates each successful c
 }
 
 TEST_CASE("failed candidates release partial resources and restore without activating twice") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::test::MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     struct Graphics : TextGraphicsContext {
@@ -118,7 +122,7 @@ TEST_CASE("failed candidates release partial resources and restore without activ
         void clear(mg::graphics::rgba) override { ++clears; }
     } graphics;
     ScreenTrace trace;
-    mg::context::Context context(graphics, fs, "/data", palette);
+    mg::context::Context context(graphics, fs, "/data", palette, valueRegistry, unitPreferences);
     auto old = std::make_unique<TrackedScreen>(trace, 'A');
     auto* previous = old.get();
     REQUIRE(context.setScreen(std::move(old)));
@@ -157,12 +161,14 @@ TEST_CASE("failed candidates release partial resources and restore without activ
 }
 
 TEST_CASE("context removal, manager clear and destruction deactivate only their owned screens") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::test::MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     std::array<TextGraphicsContext, 3> graphics;
     ScreenTrace trace;
     {
-        mg::context::Manager manager(fs, "/data", palette);
+        mg::context::Manager manager(fs, "/data", palette, valueRegistry, unitPreferences);
         const auto a = manager.add(graphics[0]);
         const auto b = manager.add(graphics[1]);
         const auto c = manager.add(graphics[2]);
@@ -211,10 +217,12 @@ TEST_CASE("runtime shutdown and destruction deactivate active screens once") {
 }
 
 TEST_CASE("render contexts keep their addresses and screens through pool growth and removal") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::test::MemoryFileSystem fs;
     mg::graphics::UserPalette palette;
     std::array<TextGraphicsContext, 12> graphics;
-    mg::context::Manager manager(fs, "/data", palette);
+    mg::context::Manager manager(fs, "/data", palette, valueRegistry, unitPreferences);
     std::array<mg::ContextId, graphics.size()> ids;
     std::array<AddressScreen*, graphics.size()> screens;
 

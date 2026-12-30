@@ -63,7 +63,7 @@ struct InspectorCollectionTraits<std::vector<::mg::graphics::ColorKeyframe>> {
     }
 
     static bool writeDefault(const std::vector<::mg::graphics::ColorKeyframe>& keyframes,
-                             json::Writer& writer) {
+                             json::Writer& writer, const ValueRegistry* values) {
         float previous = 0.0F;
         float widestLeft = 0.0F;
         float widestRight = 1.0F;
@@ -87,7 +87,7 @@ struct InspectorCollectionTraits<std::vector<::mg::graphics::ColorKeyframe>> {
         return writer.writeObject([&](json::ObjectWriter& object) {
             if (!object.write("pos", (widestLeft + widestRight) * 0.5F)) return false;
             return object.writeValue("color", [&](json::Writer& value) {
-                return color && *color ? encodeAny(value, (*color)->clone()) : value.write("#000000FF");
+                return color && *color ? encodeAny(value, (*color)->clone(), values) : value.write("#000000FF");
             });
         });
     }
@@ -186,14 +186,14 @@ CODEC_BEGIN(graphics::ColorTimeline)
     DECODE() {
         if (!v.isObject() || v.member(TYPE_KEY).valid()) {
             graphics::OwnedColor legacy;
-            if (decodeAny(v, legacy)) {
+            if (decodeAny(v, legacy, values)) {
                 out = graphics::ColorTimeline(std::move(legacy));
                 return true;
             }
         }
 
         std::vector<graphics::ColorKeyframe> stops;
-        if (!v.isObject() || !decodeAny(v.member("keyframes"), stops)) return false;
+        if (!v.isObject() || !decodeAny(v.member("keyframes"), stops, values)) return false;
         graphics::ColorTimeline decoded;
         for (auto& stop : stops) {
             if (!decoded.addKeyframe(std::move(stop))) return false;
@@ -204,7 +204,7 @@ CODEC_BEGIN(graphics::ColorTimeline)
 
     ENCODE() {
         return out.writeObject([&](json::ObjectWriter& object) {
-            return object.writeValue("keyframes", [&](json::Writer& writer) { return encodeAny(writer, v.keyframes); });
+            return object.writeValue("keyframes", [&](json::Writer& writer) { return encodeAny(writer, v.keyframes, values); });
         });
     }
 CODEC_END()

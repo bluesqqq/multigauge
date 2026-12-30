@@ -22,6 +22,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_settings.cpp
   test_controls.cpp
   test_context.cpp
+  test_runtime_values.cpp
 )
 
 if(MULTIGAUGE_BUILD_EDITOR)

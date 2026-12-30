@@ -15,9 +15,10 @@ namespace mg::editor {
 class Manager {
 public:
     /// Optional logger borrowed throughout the manager lifetime.
-    explicit Manager(io::Logger* logger = nullptr) : logger_(logger) {}
+    explicit Manager(const ValueRegistry& values, io::Logger* logger = nullptr)
+        : values_(values), logger_(logger) {}
 
-    [[nodiscard]] EditorId create() { return editors_.emplace(); }
+    [[nodiscard]] EditorId create() { return editors_.emplace(values_); }
     [[nodiscard]] bool destroy(EditorId id) { return editors_.remove(id); }
     [[nodiscard]] bool exists(EditorId id) const noexcept { return editors_.exists(id); }
     [[nodiscard]] Editor* find(EditorId id) noexcept { return editors_.get(id); }
@@ -103,6 +104,7 @@ public:
     [[nodiscard]] const ClipboardState& clipboard() const noexcept { return clipboard_; }
 
 private:
+    const ValueRegistry& values_;
     io::Logger* logger_;
     HandlePool<Editor, EditorId> editors_;
     ClipboardState clipboard_;

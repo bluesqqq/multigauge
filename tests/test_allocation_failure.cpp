@@ -53,6 +53,7 @@ using PoolHandle = mg::GenerationalHandle<struct PoolTag>;
 using Pool = mg::HandlePool<PoolValue, PoolHandle>;
 
 bool clayConstructionFailure() {
+    mg::ValueRegistry valueRegistry;
     mg::test::ClayTestContext external;
     if (!external.context) return false;
     bool caught = false;
@@ -67,7 +68,7 @@ bool clayConstructionFailure() {
     {
         mg::gauge::GaugeFace face;
         if (Clay_GetCurrentContext() != external.context) return false;
-        face.update(std::chrono::milliseconds(16));
+        face.update(std::chrono::milliseconds(16), valueRegistry);
         if (Clay_GetCurrentContext() != external.context) return false;
     }
     return Clay_GetCurrentContext() == external.context &&
@@ -76,6 +77,7 @@ bool clayConstructionFailure() {
 }
 
 bool providerRegistrationFailures(bool storedConfig) {
+    mg::ValueRegistry valueRegistry;
     constexpr auto candidateId = "candidate-provider-identifier";
     constexpr auto survivorId = "surviving-provider-identifier";
     unsigned failures = 0;
@@ -85,7 +87,7 @@ bool providerRegistrationFailures(bool storedConfig) {
             R"({"version":1,"userValues":[],"providers":[{"id":"candidate-provider-identifier","type":"observed-provider-type","enabled":true,"config":{"mode":42}}],"bindings":[]})")) return false;
 
         mg::test::ProviderProbe surviving, candidateProbe;
-        mg::sensor::Manager manager(fs, "/telemetry");
+        mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
         if (!manager.load()) return false;
         auto survivor = std::make_unique<mg::test::ObservedProvider>(manager, surviving, survivorId, "rpm");
         const auto* survivorView = survivor.get();
@@ -186,6 +188,8 @@ bool poolInsertionFailures(bool reuse) {
 }
 
 bool contextRegistrationFailures() {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     unsigned failures = 0;
     for (int allocation = 0; allocation < 32; ++allocation) {
         mg::test::MemoryFileSystem fs;
@@ -194,7 +198,7 @@ bool contextRegistrationFailures() {
         const int before = liveAllocations;
         bool inserted = false;
         {
-            mg::context::Manager manager(fs, "/long-runtime-storage-root", palette);
+            mg::context::Manager manager(fs, "/long-runtime-storage-root", palette, valueRegistry, unitPreferences);
             const auto survivor = manager.add(first);
             if (!survivor.valid()) return false;
             failAfter = allocation;

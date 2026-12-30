@@ -30,8 +30,9 @@ constexpr auto ValidManifest =
 } // namespace
 
 TEST_CASE("missing package directory is an empty ready library") {
+    mg::ValueRegistry valueRegistry;
     PackageFileSystem fs;
-    mg::package::Manager packages(fs, "/data");
+    mg::package::Manager packages(fs, "/data", valueRegistry);
     std::vector<mg::PackageSummary> summaries;
     CHECK_FALSE(packages.listPackages(summaries));
     REQUIRE(packages.rebuildLibrary());
@@ -40,10 +41,11 @@ TEST_CASE("missing package directory is an empty ready library") {
 }
 
 TEST_CASE("package scan failure preserves a previous ready cache") {
+    mg::ValueRegistry valueRegistry;
     PackageFileSystem fs;
     REQUIRE(fs.writeText("/data/packages/installed/manifest.json", ValidManifest));
     REQUIRE(fs.writeText("/data/packages/malformed/manifest.json", "{"));
-    mg::package::Manager packages(fs, "/data");
+    mg::package::Manager packages(fs, "/data", valueRegistry);
     fs.failPackageScan = true;
     std::vector<mg::PackageSummary> summaries;
     CHECK_FALSE(packages.rebuildLibrary());
@@ -69,9 +71,10 @@ TEST_CASE("package scan failure preserves a previous ready cache") {
 }
 
 TEST_CASE("derived index write failure does not invalidate the rebuilt cache") {
+    mg::ValueRegistry valueRegistry;
     PackageFileSystem fs;
     REQUIRE(fs.writeText("/data/packages/installed/manifest.json", ValidManifest));
-    mg::package::Manager packages(fs, "/data");
+    mg::package::Manager packages(fs, "/data", valueRegistry);
     SUBCASE("temporary index write fails") { fs.writeBudget = 0; }
     SUBCASE("index rename fails") { fs.failRename = true; }
     REQUIRE(packages.rebuildLibrary());

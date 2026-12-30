@@ -39,11 +39,12 @@ namespace {
 // The default provider configuration owns a RapidJSON allocator, whose C
 // allocations are exercised here in addition to the C++ allocation sweep.
 bool providerConfigurationAllocationFailures() {
+    mg::ValueRegistry valueRegistry;
     unsigned failures = 0;
     for (int point = 0; point < 32; ++point) {
         mg::test::MemoryFileSystem fs;
         mg::test::ProviderProbe existingProbe, candidateProbe;
-        mg::sensor::Manager manager(fs, "/data");
+        mg::sensor::Manager manager(fs, "/data", valueRegistry);
         if (!manager.load()) return false;
         auto existing = std::make_unique<mg::test::ObservedProvider>(manager, existingProbe, "existing", "rpm");
         const auto* existingView = existing.get();
@@ -78,6 +79,7 @@ bool providerConfigurationAllocationFailures() {
 #endif
 
 int main() {
+    mg::ValueRegistry valueRegistry;
     const std::string input = "{\"long property name\":[" + std::string(200, ' ') +
         "{\"text\":\"" + std::string(12000, 'x') + "\"},1,2,3]}";
     for (int mode = 0; mode < 2; ++mode) {
@@ -112,7 +114,7 @@ int main() {
     const std::string package = R"({"name":"Survivor","author":"A","description":"","faces":[{"name":"F","face":{}}]})";
     for (int point = 0; point < 180; ++point) {
         mg::test::MemoryFileSystem fs;
-        mg::package::Manager manager(fs, "/data");
+        mg::package::Manager manager(fs, "/data", valueRegistry);
         if (!manager.importPackage(package).ok) return 4;
         remaining = point;
         try { (void)manager.importPackage(package); } catch (const std::bad_alloc&) {}
@@ -122,19 +124,19 @@ int main() {
     }
     mg::gauge::Graph graph;
     remaining = 0;
-    graph.update(std::chrono::milliseconds(1)); // first storage allocation fails locally
+    graph.update(std::chrono::milliseconds(1), valueRegistry); // first storage allocation fails locally
     remaining = -1;
     if (graph.sampleCount() != 0) return 6;
-    for (int i = 0; i < 8; ++i) graph.update(std::chrono::milliseconds(1));
+    for (int i = 0; i < 8; ++i) graph.update(std::chrono::milliseconds(1), valueRegistry);
     remaining = 0;
-    graph.update(std::chrono::milliseconds(1)); // growth failure compacts existing history
+    graph.update(std::chrono::milliseconds(1), valueRegistry); // growth failure compacts existing history
     remaining = -1;
     if (graph.sampleCount() > 8 || graph.sampleCount() < 2) return 7;
 
     const std::string oversized = "{\"name\":\"Large\",\"author\":\"A\",\"description\":\"\",\"faces\":[{\"name\":\"F\",\"face\":{\"children\":[{\"type\":\"text\",\"text\":\"" + std::string(270*1024,'x') + "\"}]}}]}";
     auto oversizedDoc = mg::json::parse(oversized);
     mg::test::MemoryFileSystem boundedFs;
-    mg::package::Manager bounded(boundedFs,"/data");
+    mg::package::Manager bounded(boundedFs,"/data", valueRegistry);
     failLargePayload = true;
     auto rejected = bounded.importPackage(oversizedDoc.root());
     failLargePayload = false;

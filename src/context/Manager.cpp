@@ -7,8 +7,10 @@
 
 namespace mg::context {
 
-Manager::Manager(io::FileSystem& fs, std::string root, const graphics::UserPalette& palette, io::Logger* logger)
-    : fs_(fs), root_(std::move(root)), palette_(palette), logger_(logger) {}
+Manager::Manager(io::FileSystem& fs, std::string root, const graphics::UserPalette& palette,
+        const ValueRegistry& values,
+        const UnitPreferences& preferences, io::Logger* logger)
+    : fs_(fs), root_(std::move(root)), palette_(palette), values_(values), preferences_(preferences), logger_(logger) {}
 
 Manager::~Manager() = default;
 
@@ -17,7 +19,7 @@ ContextId Manager::add(graphics::GraphicsContext& graphics) {
         if (&context->getGraphicsContext() == &graphics) return {};
     }
     try {
-        return contexts_.add(std::make_unique<Context>(graphics, fs_, root_, palette_, logger_));
+        return contexts_.add(std::make_unique<Context>(graphics, fs_, root_, palette_, values_, preferences_, logger_));
     } catch (const std::bad_alloc&) {
         return {};
     }

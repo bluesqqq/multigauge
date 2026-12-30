@@ -79,8 +79,9 @@ TEST_CASE("sensor registry borrows providers and maintains its index") {
 }
 
 TEST_CASE("sensor manager persists provider configuration and resolves bindings") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::sensor::Manager manager(fs, "/telemetry");
+    mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
     REQUIRE(manager.load());
 
     auto provider = std::make_unique<FakeProvider>();
@@ -103,15 +104,15 @@ TEST_CASE("sensor manager persists provider configuration and resolves bindings"
 
     manager.update(std::chrono::milliseconds(16), std::chrono::microseconds{});
     CHECK(providerView->updates == 1);
-    CHECK(mg::ValueRegistry::value(mg::ValueRegistry::resolve("customRPM")) == doctest::Approx(4000.0F));
+    CHECK(valueRegistry.value(valueRegistry.resolve("customRPM")) == doctest::Approx(4000.0F));
 
     providerView->sensor.reading_.status = mg::sensor::Status::Unavailable;
     manager.update(std::chrono::milliseconds(16), std::chrono::milliseconds(101));
-    CHECK_FALSE(mg::ValueRegistry::available(mg::ValueRegistry::resolve("customRPM")));
+    CHECK_FALSE(valueRegistry.available(valueRegistry.resolve("customRPM")));
     REQUIRE(manager.save());
 
-    mg::ValueRegistry::clearUsers(); // Simulate a fresh process before state restoration.
-    mg::sensor::Manager restoredManager(fs, "/telemetry");
+    mg::ValueRegistry restoredValues;
+    mg::sensor::Manager restoredManager(fs, "/telemetry", restoredValues);
     REQUIRE(restoredManager.load());
     std::vector<mg::sensor::UserValueConfig> values;
     REQUIRE(restoredManager.listUserValues(values));
@@ -123,8 +124,9 @@ TEST_CASE("sensor manager persists provider configuration and resolves bindings"
 }
 
 TEST_CASE("sensor manager owns registered provider lifetimes") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::sensor::Manager manager(fs, "/telemetry");
+    mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
     REQUIRE(manager.load());
 
     int destructionCount = 0;
@@ -135,9 +137,10 @@ TEST_CASE("sensor manager owns registered provider lifetimes") {
 }
 
 TEST_CASE("failed registration consumes candidates and preserves existing provider definitions") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
     mg::test::ProviderProbe first, rejected;
-    mg::sensor::Manager manager(fs, "/telemetry");
+    mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
     REQUIRE(manager.load());
     auto original = std::make_unique<mg::test::ObservedProvider>(manager, first, "first", "rpm");
     const auto* originalView = original.get();
@@ -195,10 +198,11 @@ TEST_CASE("failed registration consumes candidates and preserves existing provid
 }
 
 TEST_CASE("sensor manager destruction ends all borrowed indexes before providers") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
     mg::test::ProviderProbe first, second;
     {
-        mg::sensor::Manager manager(fs, "/telemetry");
+        mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
         REQUIRE(manager.load());
         REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
             manager, first, "first", "rpm")));
@@ -251,8 +255,9 @@ TEST_CASE("runtime shutdown releases registered providers and allows configurati
 }
 
 TEST_CASE("sensor manager rejects malformed state without replacing current state") {
+    mg::ValueRegistry valueRegistry;
     MemoryFileSystem fs;
-    mg::sensor::Manager manager(fs, "/telemetry");
+    mg::sensor::Manager manager(fs, "/telemetry", valueRegistry);
     REQUIRE(manager.load());
     REQUIRE(manager.defineUserValue({"customRPM", "Custom RPM", "revolutions", 0.0F, 10000.0F}).ok);
 
@@ -264,15 +269,16 @@ TEST_CASE("sensor manager rejects malformed state without replacing current stat
     REQUIRE(manager.listUserValues(values));
     REQUIRE(values.size() == 1);
     CHECK(values.front().id == "customRPM");
-    mg::ValueRegistry::clearUsers();
+    valueRegistry.clearUsers();
 }
 
 } // namespace
 
 
 TEST_CASE("Source sample metadata advances only on provider sequence changes") {
+    mg::ValueRegistry valueRegistry;
     using namespace std::chrono_literals;
-    MemoryFileSystem fs; mg::sensor::Manager manager(fs,"/telemetry"); REQUIRE(manager.load());
+    MemoryFileSystem fs; mg::sensor::Manager manager(fs,"/telemetry", valueRegistry); REQUIRE(manager.load());
     auto provider=std::make_unique<FakeProvider>(); auto* source=provider.get(); REQUIRE(manager.registerProvider(std::move(provider)));
     REQUIRE(manager.upsertBinding({"metadata-rpm","aux-main","rpm","engineRPM",true,10,100ms}).ok);
     const auto value=mg::ValueRegistry::handle(mg::BuiltInValue::engineRPM);

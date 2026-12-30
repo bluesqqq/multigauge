@@ -162,7 +162,7 @@ public:
     /// @see docs/schemas/gauge.schema.json for the document shape.
     /// @param value JSON object containing face properties and flat recursive children.
     /// @return True when all properties and element payloads decode successfully.
-    bool load(json::Reader value);
+    bool load(json::Reader value, const ValueRegistry* values = nullptr);
     /// Static diagnostic for the last failed load; no allocation is needed.
     const char* loadError() const noexcept { return loadError_; }
 
@@ -170,7 +170,7 @@ public:
     /// @see docs/schemas/gauge.schema.json for the document shape.
     /// @param writer Destination JSON writer.
     /// @return True when every property and element payload encodes successfully.
-    bool save(json::Writer& writer) const;
+    bool save(json::Writer& writer, const ValueRegistry* values = nullptr) const;
 
     //----------[ LIFECYCLE ]----------//
 
@@ -186,7 +186,7 @@ public:
 
     /// @brief Advances every element in depth-first order.
     /// @param delta Elapsed time since the preceding update.
-    void update(std::chrono::microseconds delta);
+    void update(std::chrono::microseconds delta, const ValueRegistry& values);
 
     /// @brief Calculates element rectangles for the current graphics target.
     void layout(::mg::graphics::Graphics& graphics);
@@ -251,7 +251,7 @@ private:
     /// @brief Updates one element subtree.
     void updateSubtree(
         NodeHandle root,
-        std::chrono::microseconds delta
+        std::chrono::microseconds delta, const ValueRegistry& values
     );
 
     /// @brief Initializes one subtree and accumulates initialization failures.
@@ -281,25 +281,25 @@ private:
     /// @brief Replaces root children from a hidden face property.
     static bool setChildren(
         ::mg::PropertyObject* object,
-        json::Reader value
+        json::Reader value, const ValueRegistry* values
     );
 
     /// @brief Serializes root children through a hidden face property.
     static bool getChildren(
         const ::mg::PropertyObject* object,
-        json::Writer& writer
+        json::Writer& writer, const ValueRegistry* values
     );
 
     /// @brief Decodes recursive children and attaches them beneath parent.
     bool loadChildren(
         json::Reader value,
-        NodeHandle parent
+        NodeHandle parent, const ValueRegistry* values
     );
 
     /// @brief Encodes children beneath parent, or roots when parent is invalid.
     bool saveChildren(
         json::Writer& writer,
-        NodeHandle parent
+        NodeHandle parent, const ValueRegistry* values
     ) const;
 
     //----------[ STATE ]----------//

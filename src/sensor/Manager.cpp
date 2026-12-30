@@ -31,7 +31,7 @@ bool str(json::Reader o, std::string_view k, std::string & v) {
 
 }
 
-Manager::Manager(io::FileSystem & fs, std::string root): fs_(fs), dataRoot_(std::move(root)) {}
+Manager::Manager(io::FileSystem & fs, std::string root, ValueRegistry& values): fs_(fs), values_(values), dataRoot_(std::move(root)) {}
 
 Manager::~Manager() { clearProviders(); }
 
@@ -39,7 +39,7 @@ bool Manager::load() {
     if (registry_.providerCount() != 0) return false;
     const auto p = paths::sensorsPath(dataRoot_);
     if (!fs_.exists(p)) {
-        ValueRegistry::clearUsers();
+        values_.clearUsers();
         providers_.clear();
         bindings_.clear();
         dirty_ = false;
@@ -84,7 +84,7 @@ bool Manager::loadDocument(json::Reader r) {
         x.minimum = (float) lo;
         x.maximum = (float) hi;
         auto * u = UnitType::find(x.unitType);
-        const auto existing = ValueRegistry::resolve(x.id);
+        const auto existing = values_.resolve(x.id);
         const bool duplicate = std::any_of(loadedValues.begin(), loadedValues.end(), [&](const UserValueConfig & value) { return value.id == x.id; });
         if (!u || x.id.empty() || x.id.size() > ValueRegistry::MaxUserIdLength || x.name.empty() || x.name.size() > ValueRegistry::MaxUserNameLength || !std::isfinite(lo) || !std::isfinite(hi) || x.minimum > x.maximum || (existing.valid() && existing.isBuiltIn()) || duplicate) return false;
         loadedValues.push_back(std::move(x));
@@ -108,15 +108,15 @@ bool Manager::loadDocument(json::Reader r) {
         const bool duplicate = std::any_of(loadedBindings.begin(), loadedBindings.end(), [&](const BindingRuntime & binding) { return binding.binding.id == x.binding.id; });
         const bool providerExists = std::any_of(loadedProviders.begin(), loadedProviders.end(), [&](const ProviderConfig & provider) { return provider.id == x.binding.providerId; });
         const bool userValueExists = std::any_of(loadedValues.begin(), loadedValues.end(), [&](const UserValueConfig & value) { return value.id == x.binding.valueId; });
-        const bool builtInValueExists = ValueRegistry::resolve(x.binding.valueId).isBuiltIn();
+        const bool builtInValueExists = values_.resolve(x.binding.valueId).isBuiltIn();
         if (!id(x.binding.id) || !id(x.binding.providerId) || !id(x.binding.sensorId) || x.binding.valueId.empty() || x.binding.valueId.size() > ValueRegistry::MaxUserIdLength || !providerExists || (!userValueExists && !builtInValueExists) || duplicate) return false;
         loadedBindings.push_back(std::move(x));
     }
 
-    ValueRegistry::clearUsers();
+    values_.clearUsers();
     for (const UserValueConfig & value : loadedValues) {
         const UnitType * unit = UnitType::find(value.unitType);
-        if (!unit || !ValueRegistry::add(value.id, value.name, *unit, value.minimum, value.maximum).valid()) return false;
+        if (!unit || !values_.add(value.id, value.name, *unit, value.minimum, value.maximum).valid()) return false;
     }
     providers_ = std::move(loadedProviders);
     bindings_ = std::move(loadedBindings);
@@ -128,10 +128,10 @@ bool Manager::writeDocument(json::Writer & w) const {
     return w.writeObject([ & ](json::ObjectWriter & o) {
         return o.write("version", 1) && o.writeArray("userValues", [ & ](json::ArrayWriter & a) {
             bool ok = true;
-            ValueRegistry::forEachUser([ & ](ValueHandle h) {
-                auto * u = ValueRegistry::unit(h);
+            values_.forEachUser([ & ](ValueHandle h) {
+                auto * u = values_.unit(h);
                 ok = ok && u && a.writeObject([ & ](json::ObjectWriter & x) {
-                    return x.write("id", ValueRegistry::id(h)) && x.write("name", ValueRegistry::name(h)) && x.write("unitType", u -> name()) && x.write("minimum", ValueRegistry::minimum(h)) && x.write("maximum", ValueRegistry::maximum(h));
+                    return x.write("id", values_.id(h)) && x.write("name", values_.name(h)) && x.write("unitType", u -> name()) && x.write("minimum", values_.minimum(h)) && x.write("maximum", values_.maximum(h));
                 });
             });
             return ok;
@@ -255,7 +255,7 @@ Result Manager::setProviderEnabled(std::string_view i, bool e) {
 
 Result Manager::defineUserValue(const UserValueConfig & v) {
     auto * u = UnitType::find(v.unitType);
-    if (!u || v.minimum > v.maximum || !ValueRegistry::add(v.id, v.name, * u, v.minimum, v.maximum).valid()) return Error("Invalid user value");
+    if (!u || v.minimum > v.maximum || !values_.add(v.id, v.name, * u, v.minimum, v.maximum).valid()) return Error("Invalid user value");
     dirty_ = true;
     return OkObject();
 }
@@ -265,28 +265,28 @@ bool Manager::removeUserValue(std::string_view i) {
         return runtime.binding.valueId == i;
     });
     if (binding != bindings_.end()) return false;
-    bool r = ValueRegistry::remove(i);
+    bool r = values_.remove(i);
     dirty_ |= r;
     return r;
 }
 
 bool Manager::listUserValues(std::vector < UserValueConfig > & o) const {
     o.clear();
-    ValueRegistry::forEachUser([ & ](ValueHandle h) {
-        auto * u = ValueRegistry::unit(h);
+    values_.forEachUser([ & ](ValueHandle h) {
+        auto * u = values_.unit(h);
         if (u) o.push_back({
-            std::string(ValueRegistry::id(h)),
-            std::string(ValueRegistry::name(h)),
+            std::string(values_.id(h)),
+            std::string(values_.name(h)),
             std::string(u -> name()),
-            ValueRegistry::minimum(h),
-            ValueRegistry::maximum(h)
+            values_.minimum(h),
+            values_.maximum(h)
         });
     });
     return true;
 }
 
 bool Manager::validateBinding(const SensorBinding & b) const {
-    return id(b.id) && id(b.providerId) && !b.sensorId.empty() && !b.valueId.empty() && ValueRegistry::resolve(b.valueId).valid() && b.staleAfter.count() >= 0;
+    return id(b.id) && id(b.providerId) && !b.sensorId.empty() && !b.valueId.empty() && values_.resolve(b.valueId).valid() && b.staleAfter.count() >= 0;
 }
 
 Result Manager::upsertBinding(const SensorBinding & b) {
@@ -347,25 +347,25 @@ void Manager::evaluateBindings(std::chrono::microseconds n) {
         for (size_t j = 0; j < i; ++j)
             if (bindings_[j].binding.enabled && bindings_[j].binding.valueId == t) first = false;
         if (!first) continue;
-        (void) ValueRegistry::invalidate(ValueRegistry::resolve(t));
+        (void) values_.invalidate(values_.resolve(t));
         BindingRuntime * best = nullptr;
         for (auto & r: bindings_) {
             auto & b = r.binding;
             auto * s = findSensor(b.providerId, b.sensorId);
-            if (!b.enabled || b.valueId != t || !s || !r.hasSample || n - r.lastSample > b.staleAfter || s -> unit() != ValueRegistry::unit(ValueRegistry::resolve(t))) continue;
+            if (!b.enabled || b.valueId != t || !s || !r.hasSample || n - r.lastSample > b.staleAfter || s -> unit() != values_.unit(values_.resolve(t))) continue;
             if (!best || b.priority > best -> binding.priority || (b.priority == best -> binding.priority && b.id < best -> binding.id)) best = & r;
         }
         if (best) {
             best->selected = true;
             auto * s = findSensor(best -> binding.providerId, best -> binding.sensorId);
-            (void) ValueRegistry::set(ValueRegistry::resolve(t), s -> unit() -> convertToBase(s -> reading().value, s -> unitIndex()));
+            (void) values_.set(values_.resolve(t), s -> unit() -> convertToBase(s -> reading().value, s -> unitIndex()));
         }
     }
 }
 
 Manager::SampleInfo Manager::sampleInfo(ValueHandle value) const noexcept {
     if (!value.valid()) return {};
-    const auto id = ValueRegistry::id(value);
+    const auto id = values_.id(value);
     const BindingRuntime* previous = nullptr;
     std::uint32_t previousSource = 0;
     for (std::size_t i=0;i<bindings_.size();++i) {

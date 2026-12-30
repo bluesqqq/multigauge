@@ -21,9 +21,9 @@ public:
     virtual bool resourceWork(float, float, std::size_t, std::size_t&) const { return true; }
 
     /// @brief Draws this part with the radial's shared value and geometry.
-    virtual void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float,const ::mg::ValueView&, float, float) const = 0;
+    virtual void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float,const ::mg::ValueView&, const ValueRegistry&, float, float) const = 0;
     /// @brief Updates transient state from the radial's shared value.
-    virtual void update(const ::mg::ValueView&) {}
+    virtual void update(const ::mg::ValueView&, const ValueRegistry&) {}
 };
 
 /// @brief Draws a value-driven radial needle.
@@ -32,7 +32,7 @@ class NeedlePart final : public RadialPart {
     MG_TYPE_ID("needle")
 
 public:
-    void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float, const ::mg::ValueView&, float, float) const override;
+    void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float, const ::mg::ValueView&, const ValueRegistry&, float, float) const override;
 
 private:
     ::mg::graphics::Paint paint_;
@@ -61,8 +61,8 @@ class ScalePart final : public RadialPart {
     MG_TYPE_ID("scale")
 
 public:
-    void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float, const ::mg::ValueView&, float, float) const override;
-    void update(const ::mg::ValueView&) override;
+    void draw(::mg::graphics::Graphics&, ::mg::Point<float>, float, const ::mg::ValueView&, const ValueRegistry&, float, float) const override;
+    void update(const ::mg::ValueView&, const ValueRegistry&) override;
     bool resourceWork(float lower, float upper, std::size_t limit, std::size_t& work) const override {
         return ticks_.resourceWork(lower, upper, limit, work);
     }
@@ -91,12 +91,12 @@ class Radial final : public Element {
 
 public:
     Radial() : Element(staticTypeId()) {}
-    bool configureResources(const ResourcePolicy& policy, std::size_t& work) override {
-        for (const auto& part : parts_) if (part && !part->resourceWork(value_.minimumBase(), value_.maximumBase(), policy.maxTickWork, work)) return false;
+    bool configureResources(const ResourcePolicy& policy, std::size_t& work, const ValueRegistry* values) override {
+        for (const auto& part : parts_) if (part && !part->resourceWork(values ? value_.minimumBase(*values) : 0.0F, values ? value_.maximumBase(*values) : 1.0F, policy.maxTickWork, work)) return false;
         return true;
     }
     void draw(::mg::graphics::Graphics&, const ::mg::Rect<float>&) const override;
-    void update(std::chrono::microseconds) override;
+    void update(std::chrono::microseconds, const ValueRegistry& values) override;
 
 private:
     ::mg::ValueView value_;

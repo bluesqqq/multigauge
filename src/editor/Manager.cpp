@@ -149,15 +149,15 @@ Result listElementTypes(Manager& manager, io::Logger* logger, EditorId id) {
     return value ? value->listElementTypes() : invalidEditor(logger, id);
 }
 
-Result listValueIDs(Manager& manager, io::Logger* logger, EditorId id) {
+Result listValueIDs(Manager& manager, io::Logger* logger, EditorId id, const ValueRegistry& values) {
     if (!editor(manager, id)) return invalidEditor(logger, id);
 
     Result result = OkArray();
     json::Writer writer = result.data.writer();
     return writer.writeArray([&](json::ArrayWriter& entries) {
         bool written = true;
-        ValueRegistry::forEach([&](ValueHandle handle) {
-            written = written && entries.write(ValueRegistry::id(handle));
+        values.forEach([&](ValueHandle handle) {
+            written = written && entries.write(values.id(handle));
         });
         return written;
     })
@@ -449,7 +449,7 @@ Result Manager::loadPackage(EditorId id, const std::string& json) { return detai
 Result Manager::exportPackage(EditorId id) { return detail::exportPackage(*this, logger_, id); }
 Result Manager::getHierarchy(EditorId id) { return detail::getHierarchy(*this, logger_, id); }
 Result Manager::listElementTypes(EditorId id) { return detail::listElementTypes(*this, logger_, id); }
-Result Manager::listValueIDs(EditorId id) { return detail::listValueIDs(*this, logger_, id); }
+Result Manager::listValueIDs(EditorId id) { return detail::listValueIDs(*this, logger_, id, values_); }
 Result Manager::createFace(EditorId id, const std::string& json, FacePlacement where) { return detail::createFace(*this, logger_, id, json, where); }
 Result Manager::removeFace(EditorId id, NodeId faceId) { return detail::removeFace(*this, logger_, id, faceId); }
 Result Manager::reorderFace(EditorId id, NodeId faceId, std::size_t index) { return detail::reorderFace(*this, logger_, id, faceId, index); }

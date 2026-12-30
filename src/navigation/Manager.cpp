@@ -16,12 +16,13 @@ namespace mg::navigation {
 
 Manager::Manager(
     context::Manager& contexts,
-    package::Manager& packages
+    package::Manager& packages,
+    const ValueRegistry& values
 #if MG_BUILD_EDITOR
     , editor::Manager& editors
 #endif
 ) : contexts_(contexts),
-    packages_(packages)
+    packages_(packages), values_(values)
 #if MG_BUILD_EDITOR
     , editors_(editors)
 #endif
@@ -29,11 +30,11 @@ Manager::Manager(
 
 namespace {
 
-bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face, const ResourcePolicy& policy) {
+bool loadFace(json::Reader value, std::unique_ptr<gauge::GaugeFace>& face, const ResourcePolicy& policy, const ValueRegistry& values) {
     if (!value.isObject()) return false;
 
     auto next = std::make_unique<gauge::GaugeFace>(policy);
-    if (!next->load(value)) return false;
+    if (!next->load(value, &values)) return false;
 
     face = std::move(next);
     return true;
@@ -45,7 +46,7 @@ bool Manager::showGauge(ContextId id, const std::string& json) {
     try {
     auto document = json::parse(json, packages_.resourcePolicy().maxJsonDepth);
     std::unique_ptr<gauge::GaugeFace> face;
-    if (!document.valid() || !loadFace(document.root(), face, packages_.resourcePolicy())) return false;
+    if (!document.valid() || !loadFace(document.root(), face, packages_.resourcePolicy(), values_)) return false;
 
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face));
@@ -59,7 +60,7 @@ bool Manager::showGauge(ContextId id, std::string_view packageId, std::string_vi
     const std::string faceIdCopy(faceId);
     Result result = packages_.getFace(packageIdCopy, faceIdCopy);
     std::unique_ptr<gauge::GaugeFace> face;
-    if (!result.ok || !loadFace(result.data.root(), face, packages_.resourcePolicy())) return false;
+    if (!result.ok || !loadFace(result.data.root(), face, packages_.resourcePolicy(), values_)) return false;
 
     auto screen = std::make_unique<GaugeScreen>();
     screen->setFace(std::move(face), packageIdCopy, faceIdCopy);

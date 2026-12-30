@@ -61,7 +61,7 @@ DECODE_IMPL(graphics::OwnedColor) {
     if (!v.isObject()) return false;
     std::string_view type;
     if (!v.member(TYPE_KEY).read(type) || !graphics::Color::registry().find(type)) return false;
-    return decodePolymorphicOwned<graphics::Color>(v, out);
+    return decodePolymorphicOwned<graphics::Color>(v, out, values);
 }
 
 ENCODE_IMPL(graphics::OwnedColor) {
@@ -69,7 +69,7 @@ ENCODE_IMPL(graphics::OwnedColor) {
     if (std::string_view(v->typeId()) == graphics::StaticColor::staticTypeId()) {
         return Codec<graphics::rgba>::encode(out, static_cast<const graphics::StaticColor&>(*v).value());
     }
-    return encodePolymorphicOwned(out, v);
+    return encodePolymorphicOwned(out, v, values);
 }
 
 } // namespace mg

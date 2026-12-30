@@ -349,7 +349,7 @@ NodeHandle GaugeFace::parentOf(NodeHandle nodeHandle) const noexcept {
     return value ? value->parent : NodeHandle::invalid();
 }
 
-bool GaugeFace::load(json::Reader value) {
+bool GaugeFace::load(json::Reader value, const ValueRegistry* values) {
     loadError_ = "Face must be an object";
     if (!value.isObject()) return false;
     std::size_t count = 0;
@@ -364,22 +364,22 @@ bool GaugeFace::load(json::Reader value) {
     layout_ = {};
     backgroundColor_.reset();
     loadError_ = "Face contains an invalid known property or element definition";
-    if (!loadProperties(value)) return false;
+    if (!loadProperties(value, values)) return false;
     std::size_t tickWork = 0;
     for (auto& entry : nodes_) {
         loadError_ = entry.element->typeId() == std::string_view("radial") ?
             "Face exceeds target radial tick work budget" : "Element resource configuration is invalid for target";
-        if (!entry.element->configureResources(policy_, tickWork)) return false;
+        if (!entry.element->configureResources(policy_, tickWork, values)) return false;
     }
     loadError_ = "";
     return true;
 }
 
-bool GaugeFace::save(json::Writer& writer) const {
-    return saveProperties(writer);
+bool GaugeFace::save(json::Writer& writer, const ValueRegistry* values) const {
+    return saveProperties(writer, values);
 }
 
-void GaugeFace::update(std::chrono::microseconds delta) {
+void GaugeFace::update(std::chrono::microseconds delta, const ValueRegistry& values) {
     if (clayContext_) {
         const ScopedClayContext contextScope(static_cast<Clay_Context*>(clayContext_));
         Clay_UpdateScrollContainers(false,
@@ -390,7 +390,7 @@ void GaugeFace::update(std::chrono::microseconds delta) {
     for (NodeHandle root = firstRoot_; root.valid();) {
         Node* rootNode = node(root);
         const NodeHandle next = rootNode ? rootNode->nextSibling : NodeHandle::invalid();
-        if (rootNode) updateSubtree(root, delta);
+        if (rootNode) updateSubtree(root, delta, values);
         root = next;
     }
 }
@@ -431,16 +431,16 @@ bool GaugeFace::wouldCreateCycle(NodeHandle parent, NodeHandle child) const noex
     return false;
 }
 
-void GaugeFace::updateSubtree(NodeHandle root, std::chrono::microseconds delta) {
+void GaugeFace::updateSubtree(NodeHandle root, std::chrono::microseconds delta, const ValueRegistry& values) {
     Node* rootNode = node(root);
     if (!rootNode) return;
 
-    rootNode->element->update(delta);
+    rootNode->element->update(delta, values);
 
     for (NodeHandle child = rootNode->firstChild; child.valid();) {
         Node* childNode = node(child);
         const NodeHandle next = childNode ? childNode->nextSibling : NodeHandle::invalid();
-        if (childNode) updateSubtree(child, delta);
+        if (childNode) updateSubtree(child, delta, values);
         child = next;
     }
 }
@@ -544,28 +544,28 @@ void GaugeFace::unlink(NodeHandle child) {
     childNode->nextSibling.clear();
 }
 
-bool GaugeFace::setChildren(::mg::PropertyObject* object, json::Reader value) {
+bool GaugeFace::setChildren(::mg::PropertyObject* object, json::Reader value, const ValueRegistry* values) {
     auto* face = static_cast<GaugeFace*>(object);
     std::size_t count = 0;
     if (!checkChildren(value, face->policy_, 1, count, face->loadError_)) return false;
     while (face->firstRoot_.valid()) {
         if (!face->deleteElement(face->firstRoot_)) return false;
     }
-    return face->loadChildren(value, NodeHandle::invalid());
+    return face->loadChildren(value, NodeHandle::invalid(), values);
 }
 
-bool GaugeFace::getChildren(const ::mg::PropertyObject* object, json::Writer& writer) {
-    return static_cast<const GaugeFace*>(object)->saveChildren(writer, NodeHandle::invalid());
+bool GaugeFace::getChildren(const ::mg::PropertyObject* object, json::Writer& writer, const ValueRegistry* values) {
+    return static_cast<const GaugeFace*>(object)->saveChildren(writer, NodeHandle::invalid(), values);
 }
 
-bool GaugeFace::loadChildren(json::Reader value, NodeHandle parent) {
+bool GaugeFace::loadChildren(json::Reader value, NodeHandle parent, const ValueRegistry* values) {
     if (!value.isArray()) return false;
     for (std::size_t i = 0; i < value.size(); ++i) {
         const json::Reader entry = value.element(i);
         if (!entry.isObject()) return false;
 
         Element::OwnedElement element;
-        if (!decodeAny(entry, element) || !element) return false;
+        if (!decodeAny(entry, element, values) || !element) return false;
 
         const NodeHandle child = addElement(std::move(element));
         if (parent.valid() &&
@@ -574,7 +574,7 @@ bool GaugeFace::loadChildren(json::Reader value, NodeHandle parent) {
             return false;
         }
         const json::Reader children = entry.member("children");
-        if (children.valid() && !loadChildren(children, child)) {
+        if (children.valid() && !loadChildren(children, child, values)) {
             deleteElement(child);
             return false;
         }
@@ -582,16 +582,16 @@ bool GaugeFace::loadChildren(json::Reader value, NodeHandle parent) {
     return true;
 }
 
-bool GaugeFace::saveChildren(json::Writer& writer, NodeHandle parent) const {
+bool GaugeFace::saveChildren(json::Writer& writer, NodeHandle parent, const ValueRegistry* values) const {
     return writer.writeArray([&](json::ArrayWriter& array) {
         NodeHandle current = parent.valid() ? node(parent)->firstChild : firstRoot_;
         while (current.valid()) {
             const Node* currentNode = node(current);
             if (!currentNode) return false;
             if (!array.writeObject([&](json::ObjectWriter& object) {
-                    return currentNode->element->savePropertyMembers(object) &&
+                    return currentNode->element->savePropertyMembers(object, values) &&
                            object.writeValue("children", [&](json::Writer& childWriter) {
-                               return saveChildren(childWriter, current);
+                               return saveChildren(childWriter, current, values);
                            });
                 }))
                 return false;

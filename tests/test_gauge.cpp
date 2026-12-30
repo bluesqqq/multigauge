@@ -81,6 +81,7 @@ TEST_CASE("gauge rejects cycles and invalidates deleted handles") {
 }
 
 TEST_CASE("gauge reorders roots and preserves unknown element type IDs") {
+    mg::ValueRegistry valueRegistry;
     mg::gauge::GaugeFace face;
     const auto first = face.createElement("first");
     const auto second = face.createElement("second");
@@ -106,14 +107,14 @@ TEST_CASE("gauge reorders roots and preserves unknown element type IDs") {
     {
         const auto unknown = mg::json::parse(R"({"type":"plugin-element","layout":{}})");
         REQUIRE(unknown.valid());
-        REQUIRE(mg::decodeAny(unknown.root(), decoded));
+        REQUIRE(mg::decodeAny(unknown.root(), decoded, &valueRegistry));
     }
     REQUIRE(decoded != nullptr);
     CHECK(std::string_view(decoded->typeId()) == "plugin-element");
 
     auto encoded = mg::json::object();
     auto encodedWriter = encoded.writer();
-    REQUIRE(mg::encodeAny(encodedWriter, decoded));
+    REQUIRE(mg::encodeAny(encodedWriter, decoded, &valueRegistry));
     std::string_view encodedType;
     REQUIRE(encoded.root().member("type").read(encodedType));
     CHECK(encodedType == "plugin-element");
@@ -209,10 +210,11 @@ TEST_CASE("image move assignment releases its previous native resource") {
 }
 
 TEST_CASE("built-in elements provide inspector layouts") {
-    const auto checkLayout = [](mg::PropertyObject& object) {
+    mg::ValueRegistry valueRegistry;
+    const auto checkLayout = [&](mg::PropertyObject& object) {
         auto document = mg::json::object();
         auto writer = document.writer();
-        REQUIRE(object.writeInspectorMeta(writer));
+        REQUIRE(object.writeInspectorMeta(writer, &valueRegistry));
         CHECK(document.root().member("layout").isArray());
     };
 
@@ -259,11 +261,12 @@ TEST_CASE("built-in elements provide inspector layouts") {
 }
 
 TEST_CASE("image inspector uses the asset widget") {
+    mg::ValueRegistry valueRegistry;
 #if MG_BUILD_EDITOR
     mg::gauge::ImageElement image;
     auto inspector = mg::json::object();
     auto inspectorWriter = inspector.writer();
-    REQUIRE(image.writeInspectorMeta(inspectorWriter));
+    REQUIRE(image.writeInspectorMeta(inspectorWriter, &valueRegistry));
 
     const auto path = inspector.root().member("layout").element(0).member("children").element(0);
     std::string_view key;
@@ -276,6 +279,7 @@ TEST_CASE("image inspector uses the asset widget") {
 }
 
 TEST_CASE("Clay layout properties serialize grouped padding and floating placement") {
+    mg::ValueRegistry valueRegistry;
     const auto source = mg::json::parse(R"({
         "width":{"mode":"percent","value":1,"limit":320},
         "height":{"mode":"grow","value":8,"limit":480},
@@ -296,7 +300,7 @@ TEST_CASE("Clay layout properties serialize grouped padding and floating placeme
     REQUIRE(source.valid());
 
     mg::gauge::Element::Layout layout;
-    REQUIRE(layout.loadProperties(source.root()));
+    REQUIRE(layout.loadProperties(source.root(), &valueRegistry));
     CHECK(layout.width.mode == mg::gauge::layout::SizeMode::Percent);
     CHECK(layout.width.value == 1.0F);
     CHECK(layout.width.limit == 320.0F);
@@ -311,17 +315,18 @@ TEST_CASE("Clay layout properties serialize grouped padding and floating placeme
 
     auto saved = mg::json::object();
     auto writer = saved.writer();
-    REQUIRE(layout.saveProperties(writer));
+    REQUIRE(layout.saveProperties(writer, &valueRegistry));
     CHECK(saved.root().member("padding").member("left").type() == mg::json::Type::Int);
     CHECK(saved.root().member("floating").member("mode").type() == mg::json::Type::String);
     CHECK(saved.root().member("width").member("limit").type() == mg::json::Type::Number);
 }
 
 TEST_CASE("layout emits an authoritative structured inspector") {
+    mg::ValueRegistry valueRegistry;
     mg::gauge::Element::Layout layout;
     auto document = mg::json::object();
     auto writer = document.writer();
-    REQUIRE(layout.writeInspectorMeta(writer));
+    REQUIRE(layout.writeInspectorMeta(writer, &valueRegistry));
 
     const auto inspector = document.root();
     REQUIRE(inspector.member("properties").isArray());
@@ -355,10 +360,11 @@ TEST_CASE("layout emits an authoritative structured inspector") {
 }
 
 TEST_CASE("layout inspector emits enum options and accepts nested property updates") {
+    mg::ValueRegistry valueRegistry;
     mg::gauge::Element element{"test"};
     auto document = mg::json::object();
     auto writer = document.writer();
-    REQUIRE(element.writeInspectorMeta(writer));
+    REQUIRE(element.writeInspectorMeta(writer, &valueRegistry));
 
     const auto layout = document.root().member("properties").element(0);
     const auto width = layout.member("properties").element(0);
@@ -375,24 +381,25 @@ TEST_CASE("layout inspector emits enum options and accepts nested property updat
     const mg::Property* property = nullptr;
     REQUIRE(element.resolvePath("layout.floating.mode", owner, property));
     const auto value = mg::json::parse(R"("relative")");
-    REQUIRE(owner->setProperty(property->key, value.root()));
+    REQUIRE(owner->setProperty(property->key, value.root(), &valueRegistry));
 
     REQUIRE(element.resolvePath("layout.width.mode", owner, property));
     const auto fixed = mg::json::parse(R"("fixed")");
-    REQUIRE(owner->setProperty(property->key, fixed.root()));
+    REQUIRE(owner->setProperty(property->key, fixed.root(), &valueRegistry));
 }
 
 TEST_CASE("face inspector includes layout sections without a wrapper section") {
+    mg::ValueRegistry valueRegistry;
     mg::gauge::GaugeFace face;
     mg::PropertyObject* owner = nullptr;
     const mg::Property* property = nullptr;
     REQUIRE(face.resolvePath("bgColor", owner, property));
     const auto color = mg::json::parse(R"("#336699")");
-    REQUIRE(owner->setProperty(property->key, color.root()));
+    REQUIRE(owner->setProperty(property->key, color.root(), &valueRegistry));
 
     auto document = mg::json::object();
     auto writer = document.writer();
-    REQUIRE(face.writeInspectorMeta(writer));
+    REQUIRE(face.writeInspectorMeta(writer, &valueRegistry));
 
     const auto inspector = document.root();
     std::string_view backgroundValue;
@@ -421,6 +428,8 @@ TEST_CASE("face inspector includes layout sections without a wrapper section") {
 }
 
 TEST_CASE("floating children with grow sizing share their padded parent's bounds") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     const auto source = mg::json::parse(R"({
         "layout":{"padding":{"left":10,"right":10,"top":10,"bottom":10}},
         "children":[{
@@ -453,13 +462,13 @@ TEST_CASE("floating children with grow sizing share their padded parent's bounds
     REQUIRE(source.valid());
 
     mg::gauge::GaugeFace face;
-    REQUIRE(face.load(source.root()));
+    REQUIRE(face.load(source.root(), &valueRegistry));
     RecordingGraphicsContext context;
     REQUIRE(context.resize(250, 240));
     mg::graphics::Graphics graphics(context);
     mg::graphics::ColorFrame colorFrame;
     mg::graphics::UserPalette palette;
-    colorFrame.refresh({}, palette);
+    colorFrame.refresh({}, palette, valueRegistry, unitPreferences);
     graphics.beginFrame(colorFrame);
     face.layout(graphics);
     face.draw(graphics);
@@ -477,6 +486,8 @@ TEST_CASE("floating children with grow sizing share their padded parent's bounds
 }
 
 TEST_CASE("interleaved faces restore the previous Clay context and retain independent layout policies") {
+    mg::ValueRegistry valueRegistry;
+    mg::UnitPreferences unitPreferences;
     mg::test::ClayTestContext external;
     REQUIRE(external.context);
     const auto smallDocument = mg::json::parse(R"({
@@ -493,18 +504,18 @@ TEST_CASE("interleaved faces restore the previous Clay context and retain indepe
 
     mg::gauge::GaugeFace small(smallPolicy);
     CHECK(Clay_GetCurrentContext() == external.context);
-    REQUIRE(small.load(smallDocument.root()));
+    REQUIRE(small.load(smallDocument.root(), &valueRegistry));
 
     RecordingGraphicsContext context;
     REQUIRE(context.resize(250, 240));
     mg::graphics::Graphics graphics(context);
     mg::graphics::ColorFrame colorFrame;
     mg::graphics::UserPalette palette;
-    colorFrame.refresh({}, palette);
+    colorFrame.refresh({}, palette, valueRegistry, unitPreferences);
     graphics.beginFrame(colorFrame);
     const auto checkFace = [&](mg::gauge::GaugeFace& face, int width, int height) {
         context.roundedRects.clear();
-        face.update(std::chrono::milliseconds(16));
+        face.update(std::chrono::milliseconds(16), valueRegistry);
         CHECK(Clay_GetCurrentContext() == external.context);
         face.layout(graphics);
         CHECK(Clay_GetCurrentContext() == external.context);
@@ -516,7 +527,7 @@ TEST_CASE("interleaved faces restore the previous Clay context and retain indepe
     {
         mg::gauge::GaugeFace large(largePolicy);
         CHECK(Clay_GetCurrentContext() == external.context);
-        REQUIRE(large.load(largeDocument.root()));
+        REQUIRE(large.load(largeDocument.root(), &valueRegistry));
         checkFace(small, 230, 220);
         checkFace(large, 250, 240);
         checkFace(small, 230, 220);
@@ -564,10 +575,11 @@ TEST_CASE("gauge registry exposes radial element metadata") {
 }
 
 TEST_CASE("gauge face round-trips radial parts") {
+    mg::ValueRegistry valueRegistry;
     const auto scalePart = mg::json::parse(R"({"type":"scale","radius":0.8,"ticks":{"root":{},"subs":[]}})");
     REQUIRE(scalePart.valid());
     mg::gauge::RadialPart::OwnedPart decodedPart;
-    REQUIRE(mg::decodeAny(scalePart.root(), decodedPart));
+    REQUIRE(mg::decodeAny(scalePart.root(), decodedPart, &valueRegistry));
     REQUIRE(decodedPart != nullptr);
     CHECK(std::string_view(decodedPart->typeId()) == "scale");
 
@@ -579,32 +591,33 @@ TEST_CASE("gauge face round-trips radial parts") {
 
     auto document = mg::json::object();
     auto writer = document.writer();
-    REQUIRE(source.save(writer));
+    REQUIRE(source.save(writer, &valueRegistry));
     CHECK(document.root().member("children").size() == 1);
     CHECK(document.root().member("children").element(0).member("type").type() ==
           mg::json::Type::String);
     CHECK(document.root().member("children").element(0).member("parts").size() == 2);
 
     mg::gauge::GaugeFace restored;
-    REQUIRE(restored.load(document.root()));
+    REQUIRE(restored.load(document.root(), &valueRegistry));
     auto savedAgain = mg::json::object();
     auto savedAgainWriter = savedAgain.writer();
-    REQUIRE(restored.save(savedAgainWriter));
+    REQUIRE(restored.save(savedAgainWriter, &valueRegistry));
     CHECK(savedAgain.toString() == document.toString());
 }
 
 TEST_CASE("radial parts expose embedded polymorphic collection inspector metadata") {
+    mg::ValueRegistry valueRegistry;
 #if MG_BUILD_EDITOR
     mg::gauge::Radial radial;
     const auto parts = mg::json::parse(
         R"([{"type":"scale","radius":1,"ticks":{"root":{},"subs":[]}},{"type":"needle","radius":0.75}])"
     );
     REQUIRE(parts.valid());
-    REQUIRE(radial.setProperty("parts", parts.root()));
+    REQUIRE(radial.setProperty("parts", parts.root(), &valueRegistry));
 
     auto metadata = mg::json::array();
     auto writer = metadata.writer();
-    REQUIRE(radial.writePropertiesMeta(writer));
+    REQUIRE(radial.writePropertiesMeta(writer, &valueRegistry));
 
     mg::json::Reader partsMeta;
     for (std::size_t index = 0; index < metadata.root().size(); ++index) {
@@ -646,19 +659,20 @@ TEST_CASE("radial parts expose embedded polymorphic collection inspector metadat
     REQUIRE(partsProperty->meta.collection->mutate != nullptr);
     const auto append = mg::json::parse(R"({"action":"append","value":{"type":"scale","radius":0.5}})");
     REQUIRE(append.valid());
-    REQUIRE(partsProperty->meta.collection->mutate(&radial, append.root()));
+    REQUIRE(partsProperty->meta.collection->mutate(&radial, append.root(), &valueRegistry));
     const auto remove = mg::json::parse(R"({"action":"remove","index":2})");
     REQUIRE(remove.valid());
-    REQUIRE(partsProperty->meta.collection->mutate(&radial, remove.root()));
+    REQUIRE(partsProperty->meta.collection->mutate(&radial, remove.root(), &valueRegistry));
 #endif
 }
 
 TEST_CASE("radial inspector includes its non-optional ValueView fields") {
+    mg::ValueRegistry valueRegistry;
 #if MG_BUILD_EDITOR
     mg::gauge::Radial radial;
     auto initialMetadata = mg::json::array();
     auto initialWriter = initialMetadata.writer();
-    REQUIRE(radial.writePropertiesMeta(initialWriter));
+    REQUIRE(radial.writePropertiesMeta(initialWriter, &valueRegistry));
 
     mg::json::Reader initialValue;
     for (std::size_t index = 0; index < initialMetadata.root().size(); ++index) {
@@ -678,7 +692,7 @@ TEST_CASE("radial inspector includes its non-optional ValueView fields") {
 
     auto inspector = mg::json::object();
     auto inspectorWriter = inspector.writer();
-    REQUIRE(radial.writeInspectorMeta(inspectorWriter));
+    REQUIRE(radial.writeInspectorMeta(inspectorWriter, &valueRegistry));
     const auto radialLayout = inspector.root().member("layout").element(0).member("children");
     REQUIRE(radialLayout.isArray());
     REQUIRE(radialLayout.size() == 2);
@@ -697,11 +711,11 @@ TEST_CASE("radial inspector includes its non-optional ValueView fields") {
 
     const auto selected = mg::json::parse(R"("engineRPM")");
     REQUIRE(selected.valid());
-    REQUIRE(radial.setProperty("value", selected.root()));
+    REQUIRE(radial.setProperty("value", selected.root(), &valueRegistry));
 
     auto selectedMetadata = mg::json::array();
     auto selectedWriter = selectedMetadata.writer();
-    REQUIRE(radial.writePropertiesMeta(selectedWriter));
+    REQUIRE(radial.writePropertiesMeta(selectedWriter, &valueRegistry));
     mg::json::Reader selectedValue;
     for (std::size_t index = 0; index < selectedMetadata.root().size(); ++index) {
         const auto candidate = selectedMetadata.root().element(index);
@@ -731,11 +745,12 @@ TEST_CASE("radial inspector includes its non-optional ValueView fields") {
 }
 
 TEST_CASE("value colors expose scalar and child property metadata") {
+    mg::ValueRegistry valueRegistry;
 #if MG_BUILD_EDITOR
     mg::graphics::ValueColor color;
     auto metadata = mg::json::array();
     auto writer = metadata.writer();
-    REQUIRE(color.writePropertiesMeta(writer));
+    REQUIRE(color.writePropertiesMeta(writer, &valueRegistry));
 
     mg::json::Reader valueMeta;
     mg::json::Reader timelineMeta;
@@ -757,7 +772,7 @@ TEST_CASE("value colors expose scalar and child property metadata") {
 
     auto inspector = mg::json::object();
     auto inspectorWriter = inspector.writer();
-    REQUIRE(color.writeInspectorMeta(inspectorWriter));
+    REQUIRE(color.writeInspectorMeta(inspectorWriter, &valueRegistry));
     const auto controls = inspector.root().member("layout").element(0).member("children");
     REQUIRE(controls.isArray());
     REQUIRE(controls.size() == 2);
@@ -771,26 +786,28 @@ TEST_CASE("value colors expose scalar and child property metadata") {
 }
 
 TEST_CASE("gauge element codec owns type and property serialization") {
+    mg::ValueRegistry valueRegistry;
     auto element = mg::gauge::Element::registry().create("rectangle");
     REQUIRE(element != nullptr);
     const auto radius = mg::json::parse("4.5");
     REQUIRE(radius.valid());
-    REQUIRE(element->setProperty("radius", radius.root()));
+    REQUIRE(element->setProperty("radius", radius.root(), &valueRegistry));
 
     auto document = mg::json::object();
     auto writer = document.writer();
-    REQUIRE(mg::encodeAny(writer, element));
+    REQUIRE(mg::encodeAny(writer, element, &valueRegistry));
     CHECK(document.root().member("type").type() == mg::json::Type::String);
     CHECK(document.root().member("radius").type() == mg::json::Type::Number);
 
     mg::gauge::Element::OwnedElement decoded;
-    REQUIRE(mg::decodeAny(document.root(), decoded));
+    REQUIRE(mg::decodeAny(document.root(), decoded, &valueRegistry));
     REQUIRE(decoded != nullptr);
     CHECK(std::string_view(decoded->typeId()) == "rectangle");
 }
 
 TEST_CASE("gauge editor preserves hierarchy invariants through editing and history") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     REQUIRE_FALSE(editor.exportPackage().empty());
     const mg::editor::Editor::PackageInfo packageInfo{"Package", "Author", "Description"};
     REQUIRE(editor.setPackageInfo(packageInfo));
@@ -875,7 +892,7 @@ TEST_CASE("gauge editor preserves hierarchy invariants through editing and histo
     const auto packageDocument = mg::json::parse(package);
     REQUIRE(packageDocument.valid());
     CHECK_FALSE(packageDocument.root().member("faces").element(0).member("id").valid());
-    mg::editor::Editor restoredEditor;
+    mg::editor::Editor restoredEditor(valueRegistry);
     REQUIRE(restoredEditor.loadPackage(package));
     CHECK(restoredEditor.faceCount() == 1);
     CHECK(restoredEditor.getHierarchy().ok);
@@ -899,7 +916,8 @@ TEST_CASE("gauge editor preserves hierarchy invariants through editing and histo
 }
 
 TEST_CASE("editor batches property mutations atomically") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     const auto createdFace = editor.createFace("{}");
     REQUIRE(createdFace.ok);
     std::uint64_t rawFaceId = 0;
@@ -962,7 +980,8 @@ TEST_CASE("editor batches property mutations atomically") {
 }
 
 TEST_CASE("editor mutates inspector collections without replacing the collection value") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     const auto createdFace = editor.createFace("{}");
     REQUIRE(createdFace.ok);
     std::uint64_t rawFaceId = 0;
@@ -1048,7 +1067,8 @@ TEST_CASE("editor mutates inspector collections without replacing the collection
 }
 
 TEST_CASE("editor mutates collections nested in collection items") {
-    mg::editor::Editor editor;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Editor editor(valueRegistry);
     const auto createdFace = editor.createFace("{}");
     REQUIRE(createdFace.ok);
     std::uint64_t rawFaceId = 0;
@@ -1093,14 +1113,15 @@ TEST_CASE("editor mutates collections nested in collection items") {
 }
 
 TEST_CASE("editor API drives the screen-facing gauge face") {
-    mg::editor::Manager editors;
+    mg::ValueRegistry valueRegistry;
+    mg::editor::Manager editors(valueRegistry);
     const auto id = editors.create();
     REQUIRE(id.valid());
     CHECK_FALSE(editors.canUndo(id));
     CHECK_FALSE(editors.canRedo(id));
     const auto values = editors.listValueIDs(id);
     REQUIRE(values.ok);
-    CHECK(values.data.root().size() == mg::ValueRegistry::size());
+    CHECK(values.data.root().size() == valueRegistry.size());
     std::string_view secondValueId;
     REQUIRE(values.data.root().element(1).read(secondValueId));
     CHECK(secondValueId == "engineRPM");

@@ -4,7 +4,11 @@
 #include <multigauge/value/ValueHandle.h>
 #include <multigauge/value/ValueDefinition.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <etl/string.h>
 #include <string_view>
 
 namespace mg {
@@ -37,8 +41,14 @@ enum class BuiltInValue : ValueHandle::Storage {
 /* ----- VALUE REGISTRY ----- */
 
 /// Fixed-capacity registry for built-in and application-created measurements.
+/// Each instance owns its measurements and user definitions. Access is single-owner.
+/// Handles and borrowed user metadata belong to this instance only.
 class ValueRegistry {
 public:
+    ValueRegistry() noexcept;
+    ValueRegistry(const ValueRegistry&) = delete;
+    ValueRegistry& operator=(const ValueRegistry&) = delete;
+
     /* ----- CONSTANTS ----- */
 
     static constexpr std::size_t MaxUserValues = 16;
@@ -59,27 +69,27 @@ public:
     /* ----- LOOKUP ----- */
 
     [[nodiscard]]
-    static ValueHandle resolve(std::string_view id) noexcept;
+    ValueHandle resolve(std::string_view id) const noexcept;
 
     [[nodiscard]]
-    static bool exists(ValueHandle handle) noexcept;
+    bool exists(ValueHandle handle) const noexcept;
 
     /* ----- METADATA ----- */
 
     [[nodiscard]]
-    static std::string_view id(ValueHandle handle) noexcept;
+    std::string_view id(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
-    static std::string_view name(ValueHandle handle) noexcept;
+    std::string_view name(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
-    static const UnitType* unit(ValueHandle handle) noexcept;
+    const UnitType* unit(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
-    static Measurement minimum(ValueHandle handle) noexcept;
+    Measurement minimum(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
-    static Measurement maximum(ValueHandle handle) noexcept;
+    Measurement maximum(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
     static const ValueDefinition* definition(
@@ -89,39 +99,40 @@ public:
     /* ----- VALUE ACCESS ----- */
 
     [[nodiscard]]
-    static Measurement value(ValueHandle handle) noexcept;
+    Measurement value(ValueHandle handle) const noexcept;
 
     [[nodiscard]]
-    static Measurement value(BuiltInValue value) noexcept;
+    Measurement value(BuiltInValue value) const noexcept;
 
     [[nodiscard]]
-    static bool available(ValueHandle handle) noexcept;
+    bool available(ValueHandle handle) const noexcept;
 
     /* ----- VALUE MUTATION ----- */
 
     [[nodiscard]]
-    static bool set(
+    bool set(
         ValueHandle handle,
         Measurement value
     ) noexcept;
 
     [[nodiscard]]
-    static bool set(
+    bool set(
         BuiltInValue builtIn,
         Measurement measurement
     ) noexcept;
 
     [[nodiscard]]
-    static bool invalidate(ValueHandle handle) noexcept;
+    bool invalidate(ValueHandle handle) noexcept;
 
     [[nodiscard]]
-    static bool invalidate(BuiltInValue value) noexcept;
+    bool invalidate(BuiltInValue value) noexcept;
 
     /* ----- USER VALUE MANAGEMENT ----- */
 
-    /// Adds a user value. The UnitType must outlive the registry entry.
+    /// Adds a standalone user value. The UnitType must outlive the registry entry.
+    /// For Runtime-associated persisted definitions use sensor::Manager instead.
     [[nodiscard]]
-    static ValueHandle add(
+    ValueHandle add(
         std::string_view id,
         std::string_view name,
         const UnitType& unit,
@@ -130,16 +141,16 @@ public:
     ) noexcept;
 
     [[nodiscard]]
-    static bool remove(ValueHandle handle) noexcept;
+    bool remove(ValueHandle handle) noexcept;
 
     [[nodiscard]]
-    static bool remove(std::string_view id) noexcept;
+    bool remove(std::string_view id) noexcept;
 
-    static void clearUsers() noexcept;
+    void clearUsers() noexcept;
 
     /// Changes when user definitions are added or removed, never for readings.
     /// Caches of resolved bindings can compare this token before reuse.
-    [[nodiscard]] static std::uint64_t definitionRevision() noexcept;
+    [[nodiscard]] std::uint64_t definitionRevision() const noexcept;
 
     /* ----- CAPACITY QUERIES ----- */
 
@@ -149,13 +160,13 @@ public:
     }
 
     [[nodiscard]]
-    static std::size_t userCount() noexcept;
+    std::size_t userCount() const noexcept;
 
     [[nodiscard]]
-    static std::size_t size() noexcept;
+    std::size_t size() const noexcept;
 
     [[nodiscard]]
-    static bool full() noexcept;
+    bool full() const noexcept;
 
     /* ----- ITERATION ----- */
 
@@ -171,7 +182,7 @@ public:
     }
 
     template<typename Callback>
-    static void forEachUser(Callback&& callback) {
+    void forEachUser(Callback&& callback) const {
         for (std::size_t slot = 0; slot < MaxUserValues; ++slot) {
             const ValueHandle current = userHandleAt(slot);
 
@@ -182,16 +193,38 @@ public:
     }
 
     template<typename Callback>
-    static void forEach(Callback&& callback) {
+    void forEach(Callback&& callback) const {
         forEachBuiltIn(callback);
         forEachUser(callback);
     }
 
 private:
+    struct UserValue {
+        etl::string<MaxUserIdLength> id;
+        etl::string<MaxUserNameLength> name;
+        const UnitType* unit = nullptr;
+        Measurement minimum = 0.0F;
+        Measurement maximum = 0.0F;
+        Measurement measurement = std::numeric_limits<Measurement>::quiet_NaN();
+        std::uint16_t generation = 0;
+        bool occupied = false;
+    };
+
+    std::array<Measurement, BuiltInCount> builtInMeasurements{};
+    std::array<UserValue, MaxUserValues> userValues{};
+    std::size_t userValueCount = 0;
+    std::uint64_t definitionsRevision = 0;
+
+    const UserValue* findUser(ValueHandle handle) const noexcept;
+    UserValue* findUser(ValueHandle handle) noexcept;
+    const Measurement* measurement(ValueHandle handle) const noexcept;
+    Measurement* measurement(ValueHandle handle) noexcept;
+    static void clearUser(UserValue& value) noexcept;
+
     /* ----- INTERNAL HELPERS ----- */
 
     [[nodiscard]]
-    static ValueHandle userHandleAt(std::size_t slot) noexcept;
+    ValueHandle userHandleAt(std::size_t slot) const noexcept;
 };
 
 } // namespace mg

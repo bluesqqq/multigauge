@@ -59,14 +59,14 @@ DECODE_IMPL(gauge::Element::OwnedElement) {
     if (!v.member(TYPE_KEY).read(type) || type.empty()) return false;
     auto element = gauge::Element::registry().create(type);
 
-    if (!element || !element->loadProperties(v)) return false;
+    if (!element || !element->loadProperties(v, values)) return false;
 
     out = std::move(element);
     return true;
 }
 
 ENCODE_IMPL(gauge::Element::OwnedElement) {
-    return v ? v->saveProperties(out) : out.null();
+    return v ? v->saveProperties(out, values) : out.null();
 }
 
 } // namespace mg

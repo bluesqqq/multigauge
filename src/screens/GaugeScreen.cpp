@@ -43,7 +43,7 @@ control::Result GaugeScreen::onControl(control::Action action) {
 
 void GaugeScreen::update(context::Context& ctx, std::chrono::microseconds delta) {
     if (!face) return;
-    face->update(delta);
+    face->update(delta, ctx.values());
 }
 
 void GaugeScreen::draw(context::Context& ctx, graphics::Graphics& g) {

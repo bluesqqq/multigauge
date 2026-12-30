@@ -3,6 +3,7 @@
 #include <multigauge/properties/PropertyObject.h>
 #include <multigauge/properties/meta/Inspector.h>
 #include <multigauge/value/ValueRef.h>
+#include <multigauge/value/UnitPreferences.h>
 
 #include <optional>
 #include <string>
@@ -26,39 +27,39 @@ public:
 
     ValueView() noexcept;
 
-    explicit ValueView(std::string_view id);
+    ValueView(const ValueRegistry& values, std::string_view id);
 
     /* ----- VALUE ----- */
 
     /// @brief Retrieves the raw value stored in the 'Value' reference without any conversion, clamped to the `GaugeValue`s custom limits if defined.
     /// @return The raw value from `value.getValueRaw()`, with additional custom limits if defined.
-    Measurement valueBase() const noexcept;
+    Measurement valueBase(const ValueRegistry& values) const noexcept;
 
     /// @brief Retrieves the value stored in the 'Value' reference using `unitIndex` as the index, clamped to the `GaugeValue`s custom limits if defined.
     /// @return The converted value from `value.getValueRaw()`, with additional custom limits if defined
-    Measurement value() const noexcept;
+    Measurement value(const ValueRegistry& values, const UnitPreferences& preferences) const noexcept;
 
     /* ----- RANGE ----- */
 
-    Measurement minimumBase() const noexcept;
+    Measurement minimumBase(const ValueRegistry& values) const noexcept;
 
-    Measurement maximumBase() const noexcept;
+    Measurement maximumBase(const ValueRegistry& values) const noexcept;
 
-    Measurement minimum() const noexcept;
+    Measurement minimum(const ValueRegistry& values, const UnitPreferences& preferences) const noexcept;
 
-    Measurement maximum() const noexcept;
+    Measurement maximum(const ValueRegistry& values, const UnitPreferences& preferences) const noexcept;
 
-    Measurement interpolationValue() const noexcept;
+    Measurement interpolationValue(const ValueRegistry& values) const noexcept;
 
     /* ----- METADATA ----- */
 
-    std::string_view name() const noexcept;
+    std::string_view name(const ValueRegistry& values) const noexcept;
 
-    const ::mg::Unit* unit() const noexcept;
+    const ::mg::Unit* unit(const ValueRegistry& values, const UnitPreferences& preferences) const noexcept;
 
     /* ----- FORMATTING ----- */
 
-    std::string valueString(bool includeAbbreviation = false) const;
+    std::string valueString(const ValueRegistry& values, const UnitPreferences& preferences, bool includeAbbreviation = false) const;
 
 private:
     ::mg::ValueRef value_; ///< The base `Value` object being wrapped
@@ -66,7 +67,7 @@ private:
     std::optional<Measurement> maximumBase_ = std::nullopt; ///< Optional custom maximum value in base units.
     std::optional<UnitIndex> unitIndex_ = std::nullopt; ///< Optional custom unit index.
 
-    UnitIndex getUnitIndex() const noexcept;
+    UnitIndex getUnitIndex(const ValueRegistry& values, const UnitPreferences& preferences) const noexcept;
 
     MG_PROPS_BEGIN()
         MG_PROP(value_, "id")
@@ -95,8 +96,9 @@ CODEC_BEGIN(ValueView)
         }
 
         if (v.read(id)) {
-            out = ValueView(id);
-            return static_cast<bool>(out.value_);
+            if (!values) return false;
+            out = ValueView(*values, id);
+            return out.value_.exists(*values);
         }
 
         return false;
@@ -106,7 +108,7 @@ CODEC_BEGIN(ValueView)
         // we only encode as a plain id string when no optional fields are set
         if (v.minimumBase_.has_value() || v.maximumBase_.has_value() || v.unitIndex_.has_value()) return false;
 
-        return !v.value_.id().empty() ? out.write(v.value_.id()) : out.null();
+        return Codec<ValueRef>::encode(out, v.value_, values);
     }
 CODEC_END()
 

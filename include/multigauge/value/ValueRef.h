@@ -6,7 +6,8 @@
 namespace mg {
 
 /// Serializable two-byte reference to a registry value.
-/// @note Decode succeeds only after the referenced value has been registered.
+/// @note Resolve, evaluate and serialize using the registry that created the handle.
+/// Decode succeeds only after the referenced value has been registered there.
 class ValueRef {
     CODEC_FRIEND(ValueRef)
 
@@ -15,61 +16,61 @@ public:
 
     ValueRef() noexcept;
 
-    explicit ValueRef(ValueHandle handle) noexcept;
+    ValueRef(const ValueRegistry& values, ValueHandle handle) noexcept;
 
     explicit ValueRef(BuiltInValue value) noexcept;
     
-    explicit ValueRef(std::string_view id) noexcept;
+    ValueRef(const ValueRegistry& values, std::string_view id) noexcept;
 
     /* ----- REFERENCE MANAGEMENT ----- */
 
     [[nodiscard]]
-    bool resolve(std::string_view id) noexcept;
+    bool resolve(const ValueRegistry& values, std::string_view id) noexcept;
 
     void clear() noexcept;
 
     [[nodiscard]]
     ValueHandle handle() const noexcept;
 
-    void setHandle(ValueHandle handle) noexcept;
+    void setHandle(const ValueRegistry& values, ValueHandle handle) noexcept;
 
     /* ----- METADATA ----- */
 
     [[nodiscard]]
-    std::string_view id() const noexcept;
+    std::string_view id(const ValueRegistry& values) const noexcept;
 
     [[nodiscard]]
-    std::string_view name() const noexcept;
+    std::string_view name(const ValueRegistry& values) const noexcept;
 
     [[nodiscard]]
-    const UnitType* unit() const noexcept;
+    const UnitType* unit(const ValueRegistry& values) const noexcept;
 
     [[nodiscard]]
-    Measurement minimum() const noexcept;
+    Measurement minimum(const ValueRegistry& values) const noexcept;
 
     [[nodiscard]]
-    Measurement maximum() const noexcept;
+    Measurement maximum(const ValueRegistry& values) const noexcept;
 
     /* ----- VALUE ACCESS ----- */
 
     [[nodiscard]]
-    Measurement value() const noexcept;
+    Measurement value(const ValueRegistry& values) const noexcept;
 
     [[nodiscard]]
-    bool available() const noexcept;
+    bool available(const ValueRegistry& values) const noexcept;
 
     /* ----- VALUE MUTATION ----- */
 
     [[nodiscard]]
-    bool setValue(Measurement value) noexcept;
+    bool setValue(ValueRegistry& values, Measurement value) noexcept;
 
     [[nodiscard]]
-    bool invalidate() noexcept;
+    bool invalidate(ValueRegistry& values) noexcept;
 
     /* ----- OPERATORS ----- */
 
     [[nodiscard]]
-    explicit operator bool() const noexcept;
+    bool exists(const ValueRegistry& values) const noexcept;
 
     friend bool operator==(
         const ValueRef& lhs,
@@ -92,11 +93,14 @@ CODEC_BEGIN(ValueRef)
         std::string_view id;
         if (!v.read(id)) return false;
         
-        return out.resolve(id);
+        return values && out.resolve(*values, id);
     }
 
     ENCODE() {
-        return v.id().empty() ? out.null() : out.write(v.id());
+        if (!v.handle().valid()) return out.null();
+        if (!values) return false;
+        const auto id = v.id(*values);
+        return id.empty() ? out.null() : out.write(id);
     }
 CODEC_END()
 
