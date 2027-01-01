@@ -59,6 +59,7 @@ class FileSystem {
 
         //----------[ LIFECYCLE ]----------//
 
+        /// Initialize the host backend. Repeated calls must be safe for Runtime retries.
         virtual bool init() = 0;
 
         //----------[ FILES ]----------//

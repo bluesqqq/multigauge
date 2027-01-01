@@ -23,6 +23,7 @@ set(MULTIGAUGE_CORE_TEST_SOURCES
   test_controls.cpp
   test_context.cpp
   test_runtime_values.cpp
+  test_runtime_lifecycle.cpp
 )
 
 if(MULTIGAUGE_BUILD_EDITOR)
@@ -48,6 +49,12 @@ add_test(NAME multigauge_core_tests COMMAND multigauge_core_tests)
 
 # Isolated executable: replacement new/delete must not affect the doctest suite.
 if(NOT EMSCRIPTEN)
+  add_executable(multigauge_runtime_misuse_tests test_runtime_misuse.cpp)
+  target_link_libraries(multigauge_runtime_misuse_tests PRIVATE multigauge)
+  add_test(NAME multigauge_runtime_misuse_tests
+    COMMAND "${CMAKE_COMMAND}" "-DTEST_EXE=$<TARGET_FILE:multigauge_runtime_misuse_tests>"
+      "-DEDITOR=$<BOOL:${MULTIGAUGE_BUILD_EDITOR}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/VerifyRuntimeMisuse.cmake")
+
   # Emscripten consumers choose their own exception-catching mode. This test
   # injects C++ exceptions and is enforced by the native configurations.
   add_executable(multigauge_allocation_failure_tests test_allocation_failure.cpp)

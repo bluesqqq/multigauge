@@ -1,6 +1,7 @@
 #include "ClayTestContext.h"
 #include "MemoryFileSystem.h"
 #include "ProviderLifetimeFixture.h"
+#include "RuntimeFaultFixture.h"
 #include "TextGraphicsContext.h"
 #include <multigauge/context/Manager.h>
 #include <multigauge/graphics/UserPalette.h>
@@ -19,12 +20,13 @@
 namespace {
 bool failLargeAllocation = false;
 int failAfter = -1;
+bool allocationFailed = false;
 int liveAllocations = 0;
 int largeAllocations = 0;
 }
 
 void* operator new(std::size_t size) {
-    if (failAfter == 0) throw std::bad_alloc{};
+    if (failAfter == 0) { allocationFailed = true; throw std::bad_alloc{}; }
     if (failAfter > 0) --failAfter;
     if (size >= 4096) ++largeAllocations;
     if (failLargeAllocation && size >= 4096) throw std::bad_alloc{};
@@ -224,6 +226,48 @@ bool contextRegistrationFailures() {
     return false;
 }
 
+bool runtimeInitializationFailures() {
+    unsigned rejected = 0;
+    unsigned recoverable = 0;
+    for (int point = 0; point < 512; ++point) {
+        const int outside = liveAllocations;
+        bool reachedEnd = false;
+        {
+            mg::test::MemoryFileSystem fs;
+            if (!mg::test::seedRuntimeDocuments(fs)) return false;
+            mg::test::RuntimeFaultClock clock;
+            mg::Runtime runtime(fs, clock, {.dataRoot = mg::test::RuntimeFaultRoot});
+            const int before = liveAllocations;
+            failAfter = point;
+            allocationFailed = false;
+            const bool initialized = runtime.init();
+            reachedEnd = !allocationFailed;
+            failAfter = -1;
+            if (runtime.initialized() != initialized) return false;
+            if (!initialized) {
+                ++rejected;
+                // These failure paths only read the fixture's persisted files.
+                // All partially constructed state must have been released now.
+                if (liveAllocations != before) return false;
+                runtime.frame();
+                if (!runtime.init()) return false;
+            } else if (!reachedEnd) {
+                ++recoverable; // Derived cache writes can fail with usable state.
+            }
+            if (!runtime.values().resolve("durable").valid() || runtime.contexts().count() != 0) return false;
+            runtime.shutdown();
+            runtime.shutdown();
+        }
+        if (liveAllocations != outside) return false;
+        if (reachedEnd) {
+            std::printf("Runtime size: %zu bytes; init allocation checkpoints: %d; rejected=%u recoverable=%u\n",
+                        sizeof(mg::Runtime), point, rejected, recoverable);
+            return rejected > 0;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 int main() {
@@ -246,6 +290,10 @@ int main() {
     }
     if (!contextRegistrationFailures()) {
         std::fprintf(stderr, "Context registration failure damaged the manager or leaked resources\n");
+        return 1;
+    }
+    if (!runtimeInitializationFailures()) {
+        std::fprintf(stderr, "Runtime initialization allocation failure leaked state or could not retry\n");
         return 1;
     }
     // Construct the fixture before injection. Small standard-library debug
