@@ -143,6 +143,11 @@ TEST_CASE("independent runtime values, preferences, package admission and render
     b->frame();
 #endif
 
+    b->shutdown();
+    REQUIRE(b->init());
+    CHECK(b->contexts().count() == 0);
+    CHECK_FALSE(b->values().resolve("bValue").valid()); // This definition was never saved.
+    CHECK(b->unitPreferences().snapshot() == mg::UnitPreferences::Selection{});
     b.reset();
     CHECK(a.values().value(handleA) == 0);
     REQUIRE(a.values().set(handleA, 30));

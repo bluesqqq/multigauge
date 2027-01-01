@@ -35,6 +35,41 @@ Construct and initialize `mg::Runtime`, register a render surface with `runtime.
 and call `Runtime::frame()` from the host frame loop. Keep the registered graphics
 context dimensions current when its render surface changes size.
 
+`Runtime::init()` initializes the borrowed logger and primary filesystem, constructs
+one complete owned session, loads persisted settings, sensor definitions and controls,
+establishes the package cache and clock baseline, then publishes readiness. A false
+result or allocation failure leaves the runtime stopped. Unexpected exceptions
+release owned state before propagating. The host must supply retry-safe backend
+initialization and keep those borrowed services alive throughout the Runtime lifetime.
+Backend initialization and committed storage changes have their own guarantees.
+
+All owned-state accessors require a successful initialized session. Access outside
+that session terminates in Debug and Release. `initialized()` is available while
+stopped and `frame()` is a no-op. Calling `init()` on an active runtime retains its
+session. Calls to `shutdown()` and destruction are nonthrowing, mark the session
+unavailable, release recordings, contexts, editor state and providers in dependency
+order, and discard transient state. Repeated shutdown is safe. Reinit constructs a
+fresh session with default readings/preferences, loads saved settings and definitions,
+and starts with empty contexts, providers, editors and clipboard. The host reapplies
+host-persisted unit preferences, re-registers providers and graphics, and restores
+the saved selection. No shutdown-time save of dirty configuration is implicit.
+
+Treat manager, provider, sensor, editor and context borrows and handles as belonging
+to the creating session. Discard them when that session shuts down. The next session
+may reuse handle bits and addresses. Persist stable names and IDs instead. The host
+quiesces all borrowers, pending requests, callbacks and any delegated storage owner
+before shutdown, and keeps provider hardware/transport services and graphics backends
+alive through teardown.
+
+The portable core supplies no scheduler or locks. The host may delegate a
+recording manager exclusively to its storage owner, and may serialize existing
+independent package/cache/storage and active-selection operations under a host
+lock. Package admission and face construction consult the live value registry and
+remain on the runtime owner. The package lock does not grant access to values,
+preferences, sensors, editors, contexts or controls from other tasks. A
+quiescent session can be transferred between owners with external synchronization.
+Clay construction, layout and destruction remain serialized process-wide.
+
 The runtime owner reads and writes measurements through `runtime.values()` and
 configures display defaults through `runtime.unitPreferences()`. Queries and
 mutations run sequentially on that owner, including during rendering and

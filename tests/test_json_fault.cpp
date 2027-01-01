@@ -6,6 +6,7 @@
 #include <multigauge/gauge/elements/Graph.h>
 #include "MemoryFileSystem.h"
 #include "ProviderLifetimeFixture.h"
+#include "RuntimeFaultFixture.h"
 
 namespace { int remaining = -1; bool cFailure = false; bool failLargePayload = false; }
 void* operator new(std::size_t n) {
@@ -75,10 +76,44 @@ bool providerConfigurationAllocationFailures() {
     return false;
 }
 
+bool runtimeJsonAllocationFailures() {
+    unsigned rejected = 0;
+    for (int point = 0; point < 512; ++point) {
+        mg::test::MemoryFileSystem fs;
+        if (!mg::test::seedRuntimeDocuments(fs)) return false;
+        mg::test::RuntimeFaultClock clock;
+        mg::Runtime runtime(fs, clock, {.dataRoot = mg::test::RuntimeFaultRoot});
+        cFailure = true;
+        remaining = point;
+        const bool initialized = runtime.init();
+        const bool injected = remaining < 0;
+        remaining = -1;
+        cFailure = false;
+        if (runtime.initialized() != initialized) return false;
+        if (!initialized) {
+            ++rejected;
+            if (!runtime.init()) return false;
+        }
+        if (!runtime.values().resolve("durable").valid() || runtime.contexts().count() != 0) return false;
+        runtime.shutdown();
+        if (!injected) {
+            std::printf("Runtime JSON allocator failure checkpoints: %d; rejected=%u\n", point, rejected);
+            return rejected > 0;
+        }
+    }
+    return false;
+}
+
 } // namespace
 #endif
 
 int main() {
+#ifdef MG_WRAP_C_ALLOCATIONS
+    if (!runtimeJsonAllocationFailures()) {
+        std::fprintf(stderr, "Runtime JSON allocation failure could not retry\n");
+        return 10;
+    }
+#endif
     mg::ValueRegistry valueRegistry;
     const std::string input = "{\"long property name\":[" + std::string(200, ' ') +
         "{\"text\":\"" + std::string(12000, 'x') + "\"},1,2,3]}";

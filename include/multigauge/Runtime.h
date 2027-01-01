@@ -42,12 +42,19 @@ struct RuntimeConfig {
     ResourcePolicy resources;
 };
 
-/// @brief Owns the long-lived state of one Multigauge runtime instance.
+/// @brief Owns one initialized Multigauge session at a time.
+/// @note Drive init, frame, state access and shutdown on one serialized owner.
+/// A quiescent session may change ownership through host synchronization.
+/// Every accessor for owned state requires initialized() == true. Borrowed
+/// references and handles expire at shutdown, even if a later session reuses
+/// their address or bits. Persist stable serialized IDs instead.
 class Runtime {
 public:
     //----------[ CTOR + DTOR ]----------//
 
     /// The filesystem, time source and optional logger are borrowed for the runtime lifetime.
+    /// Host backend initialization must be retry-safe. A separate recording
+    /// filesystem is initialized by the host and outlives the recording owner.
     Runtime(
         io::FileSystem& fs,
         io::Time& time,
@@ -55,19 +62,25 @@ public:
         io::Logger* logger = nullptr
     );
 
-    ~Runtime();
+    ~Runtime() noexcept;
 
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
     //----------[ LIFECYCLE ]----------//
 
+    /// Establish a complete session and load persisted state. Repeated calls
+    /// while initialized retain the current session. False or an exception
+    /// leaves the runtime stopped; a later call can retry. Unexpected
+    /// exceptions propagate after owned state is released.
     [[nodiscard]] bool init();
-    /// Releases session managers and registered sensor providers. Quiesce external
-    /// borrowers first. Stop active recordings explicitly before shutdown to
-    /// write the final duration and check for storage errors.
-    void shutdown();
+    /// Mark the session unavailable and release all its owned state.
+    /// Quiesce external borrowers first. Stop active recordings explicitly
+    /// before shutdown to write the final duration and check storage errors.
+    /// Repeated shutdown is safe; the next init reconstructs durable state.
+    void shutdown() noexcept;
     [[nodiscard]] bool initialized() const noexcept;
+    /// Advance the active session. While stopped, this is a no-op.
     void frame();
 
     //----------[ MANAGERS ]----------//
@@ -102,10 +115,10 @@ public:
     //----------[ VALUES AND DISPLAY DEFAULTS ]----------//
 
     /// Single-owner measurement access. Persisted user definitions belong to sensors().
-    [[nodiscard]] ValueRegistry& values() noexcept { return values_; }
-    [[nodiscard]] const ValueRegistry& values() const noexcept { return values_; }
-    [[nodiscard]] UnitPreferences& unitPreferences() noexcept { return unitPreferences_; }
-    [[nodiscard]] const UnitPreferences& unitPreferences() const noexcept { return unitPreferences_; }
+    [[nodiscard]] ValueRegistry& values() noexcept;
+    [[nodiscard]] const ValueRegistry& values() const noexcept;
+    [[nodiscard]] UnitPreferences& unitPreferences() noexcept;
+    [[nodiscard]] const UnitPreferences& unitPreferences() const noexcept;
 
     //----------[ USER COLORS ]----------//
 
@@ -113,31 +126,41 @@ public:
     [[nodiscard]] graphics::rgba userColor(std::size_t slot) const;
 
 private:
+    struct State {
+        State(io::FileSystem& fs, io::FileSystem& recordingFileSystem,
+              const std::string& dataRoot, const ResourcePolicy& resources, io::Logger* logger);
+
+        // Dependencies precede their borrowers. Reverse destruction releases
+        // recordings and screens while the managers and backends they use live.
+        ValueRegistry values;
+        UnitPreferences unitPreferences;
+        graphics::UserPalette userPalette;
+        package::Manager packages;
+        sensor::Manager sensors;
+        settings::Manager settings;
+#if MG_BUILD_EDITOR
+        editor::Manager editors;
+#endif
+        context::Manager contexts;
+        navigation::Manager navigation;
+        control::Manager controls;
+        RecordingManager recordings;
+        std::chrono::microseconds lastElapsed{};
+    };
+
+    [[nodiscard]] State& requireState() noexcept;
+    [[nodiscard]] const State& requireState() const noexcept;
+
     std::string dataRoot_;
     ResourcePolicy resources_;
-
-    ValueRegistry values_;
-    UnitPreferences unitPreferences_;
-    std::unique_ptr<package::Manager> packages_;
-    sensor::Manager sensors_;
-    settings::Manager settings_;
-#if MG_BUILD_EDITOR
-    editor::Manager editors_;
-#endif
-    std::unique_ptr<context::Manager> contexts_;
-    std::unique_ptr<navigation::Manager> navigation_;
-    std::unique_ptr<control::Manager> controls_;
-    std::optional<RecordingManager> recordings_;
-
-    graphics::UserPalette userPalette_;
-
-    bool initialized_ = false;
-    std::chrono::microseconds lastElapsed_{};
-
     io::FileSystem& fs_;
     io::FileSystem& recordingFileSystem_;
     io::Time& time_;
     io::Logger* logger_;
+
+    // Construct directly in Runtime's storage, never as a large app-stack temporary.
+    std::optional<State> state_;
+    bool initialized_ = false;
 };
 
 } // namespace mg

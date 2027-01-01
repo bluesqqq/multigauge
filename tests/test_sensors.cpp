@@ -230,20 +230,24 @@ TEST_CASE("runtime shutdown releases registered providers and allows configurati
     {
         mg::Runtime runtime(fs, clock);
         REQUIRE(runtime.init());
-        auto& manager = runtime.sensors();
-        REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
-            manager, probe, "first", "rpm")));
-        const auto config = mg::json::parse(R"({"mode":23})");
-        REQUIRE(manager.configureProvider("first", config.root()).ok);
-        REQUIRE(manager.save());
+        {
+            auto& manager = runtime.sensors();
+            REQUIRE(manager.registerProvider(std::make_unique<mg::test::ObservedProvider>(
+                manager, probe, "first", "rpm")));
+            const auto config = mg::json::parse(R"({"mode":23})");
+            REQUIRE(manager.configureProvider("first", config.root()).ok);
+            REQUIRE(manager.save());
+        }
         runtime.shutdown();
         runtime.shutdown();
         CHECK(probe.destructions == 1);
+
+        REQUIRE(runtime.init());
+        auto& manager = runtime.sensors();
         CHECK(manager.findProvider("first") == nullptr);
         CHECK(manager.findSensor("first", "rpm") == nullptr);
         CHECK(manager.providerConfiguration("first").ok);
 
-        REQUIRE(runtime.init());
         auto restored = std::make_unique<mg::test::ObservedProvider>(manager, probe, "first", "rpm");
         const auto* view = restored.get();
         REQUIRE(manager.registerProvider(std::move(restored)));
